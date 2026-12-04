@@ -2942,3 +2942,93 @@ SyN 四层（shrink 8/4/2/1，atlas 网格 249×572×321 @20 µm）：
 
 收尾：compute 的 job 1971669 还有 16 个任务排队（排上即 "nothing left to claim" 退出），可 `scancel 1971669`；
 之后删临时软链接 `scripts/run_batch.py`；本机关掉残留进程后删 `TSC_FF6/DeMBA_P5.locked_windows_trial`。
+
+---
+
+## 2026-12-01 ～ 12-02：TSC guide mask 绘制进度、FF19 缺失脑区处理、mask 残留检查
+
+### 绘制进度（mask 在 `X:/Fengyi/registration/<样本>/`）
+
+| 样本 | 模式 | 状态 |
+|---|---|---|
+| TSC8 / TSC10 / TSC11 / TSC12q / TSC12t / TSC18 | guide | 旧 mask 迁移到新拼接图（11-23，`*_guide_migrated.nii.gz`）。TSC10 配准本身失败（见 11-18），先核对方向 |
+| TSC_FF6 | labels | 完成（11-23）。config 的 output_path 写在 `F:/Fengyi/registration_mask/TSC_FF6/`，与 X: 上的副本逐字节相同 |
+| TSC_FF9 | labels | 完成（11-23） |
+| TSC_FF11 | labels | 完成（12-01） |
+| TSC_FF8 | labels | 12-01 导出；**z=498 有一条约 1000 px 的皮层残笔，12-02 重新打开擦除中** |
+| TSC_FF19 | labels | 12-01 导出，12-02 删除 label 2（见下）。只含 L1 皮层+海马、L3 嗅球 |
+| TSC_FW6 | labels | 12-02 12:50 导出（L1/L2/L3，14 个关键层）；12-02 残留检查完，待用户 review |
+| TSC_FW2 | labels | 12-02 16:41 导出（L1/L2，7 个关键层；**没有 L3 嗅球**：z=252 上配准给的嗅球 27,194 px 被整块擦掉）；12-02 残留检查完，待用户 review |
+| TSC_FW7 / FW8 / FW11 | — | 未画 |
+| WT 7 个（t70 / t4 / t10 / ET10 / ETail / ET1 / ERH） | — | 未画；ERH 需要 mask（见 11-18） |
+
+### TSC_FF19：中脑、后脑、小脑整块缺失
+
+- 只画存在且配错的区域：皮层+海马（L1）、嗅球（L3）。缺失的部分不能画进 guide，也不能用
+  "damage / no atlas counterpart"——那个是样本有、图谱没有的组织，在样本侧挖洞，方向相反。
+- 缺失部分改在图谱侧排除：`configs/batch/TSC_FF19.yaml` 现在是
+  `mask.atlas_exclude_regions: [Midbrain, Hindbrain, Cerebellum]`。**丘脑还在，所以不用 "Brain stem"**
+  （CCF 的 Brain stem 含间脑）。按名字子串匹配到 80 / 132 / 105 个结构，丘脑、下丘脑、间脑都不在其中；
+  "Midbrain" 顺带带上两条中脑内的纤维束，本来就在缺失部分里。
+- 实现：`local_scripts/batch_samples.py` 的样本条目可带 `atlas_exclude_regions=[...]`，
+  `make_batch_configs.py` 模板读它（其他样本仍是 `[]`）。**还没用新 config 重跑配准。**
+- **删除 label 2（Brain stem）**：labels 模式导出时，改过的平面整层进入 guide，没动过的区域也算在内。
+  FF19 的 L2 一个像素都不是手画的，30 万体素全是配准留下的：z=286 / 473 各擦了约 70 万像素、只剩 146 / 377 px，
+  z=560 几乎没擦（约 30 万 px，大部分在样本外的空白上）。它在图谱侧对应整个 Brain stem（含缺失的中脑和后脑），
+  而 `atlas_exclude_regions` 不会从 guide 的图谱侧区域里扣掉这些（`pipeline.py` 的
+  `_build_guide_regions_from_labels` 只认每个 label 自己的 `atlas_exclude_ids`），留着会把这块背景往完整脑干上拉。
+  处理：guide 和 dense 里 2→0（分别 300,003 和 10,734,606 体素），三个 json（`guide.regions.json`、
+  `guide.annotated_slices.json`、`corrected_dense.keyframes.json`）删掉 label 2。
+  验证：两个 nii 的头信息和类型不变、只有原来是 2 的体素变了；pipeline 读 sidecar 只得到 {1, 3}；
+  paint_mask 恢复会话时分区只有 1、3，脑干折叠成背景，不会再出现。
+  原文件备份在 `TSC_FF19/backup_with_label2/`。
+
+### mask 残留检查（12-01，11 个 mask；FW6 当时还没导出）
+
+两种检查，脚本在会话临时目录，没进仓库：
+
+1. **脱离主体的碎块**（全部 11 个）：每个关键层、每个 label 做 2D 连通域，标出不是最大块、且 ≥100 px、<主体 10% 的块。
+2. **画的 vs 配准留下的**（labels 模式 5 个）：按 paint_mask 的方式重建配准基线（会话分区 collapse → regrid_nearest），
+   与导出的关键层逐像素比，分出手画的、原样留下的、擦掉的；标出"某 label 在某层擦掉了大部分但还剩一些"。
+
+结果图 46 张：`X:/Fengyi/registration/_mask_review_20261201/<样本>_z<层>.png`
+（左：整层叠加并编号红框；右：每个疑点的放大，上带 mask、下只有原图）。
+
+**review 结论（用户）**：只有 **FF8 z=498** 是没擦干净、要改；其余全部保留。
+脑干上零星的小残点（如 FF8 z=602）是没画干净，但目标区域不在脑干，不处理。
+另外看到但保留的：TSC12t z=297 皮层外一条细线；FF6 z59 / FF8 z132 / FF11 z101 的 L2 残留、
+FF6 z318 / FF9 z237 / FF11 z237 的 L3 残留（3 千–2 万 px）。
+
+### 批量 config 生成脚本的修复（`local_scripts/`，不在 git）
+
+- 6 个旧 TSC 样本（TSC8/10/11/12q/12t/18）的 soma 拼接 manifest 里 xml 路径还是旧的
+  `DeepDesign/Fengyi/TSC_brain/...`，`make_batch_configs.py` 在 TSC8 处崩。`soma_cell_offset` 现在找不到时
+  改到 `X:/Fengyi/TSC/<样本>/` 找（数据都已搬到那里），manifest 本身不改。新算出的细胞偏移和原来完全一样，
+  这 6 个 config 的 `cell_centroids_dir` 也随之改到 `X:/Fengyi/TSC/...`（6 个目录都确认存在）。
+  （xml 只用来算 `cells.offset_px`：细胞在参考通道的拼接坐标里，配准用另一次拼接的 soma 图，
+  两边共有 tile 的位置差取中位数。不影响配准变换，只影响细胞归区。）
+- **事故，已恢复**：方向表已搬到 `X:/Fengyi/registration/registration_raw/orientation_review/`，
+  脚本找不到时静默返回 `{}`，一次重新生成把 **TSC_FW8 和 ET10 从腹侧先拍翻回了默认背侧**
+  （orientation / slicing 都错）。这两个 config 和对应的 toolkit `single_sample.*.yaml` 已从备份恢复；
+  `REVIEW_DIR` 改到新位置，找不到方向表现在直接报错。重新生成后两者都正确读到 ventral。
+- 重新生成后与生成前备份对比：除文件头日期/脚本路径、FF19 的排除区、6 个旧样本的路径外，没有其他变化。
+
+### 待办
+
+- FF8：擦 z=498 → 重新导出 → 复查。
+- FW2 / FW6：review 残留检查的图（见下节）；确认 FW2 不要嗅球是有意的。
+- FF19：用新 config（排除区 + 删掉 L2 的 guide）重跑配准；`mask.guide_regions` 还没写进 config。
+- **未决**：生成的 config 的 `output_dir`（和 toolkit `single_sample.*.yaml` 的 `sample_dir`）还指向
+  `X:/Fengyi/registration_ants/...`，但配准结果已搬到 `X:/Fengyi/registration/registration_raw/`；
+  前者现在只有 FF6 / FF9 的 guided 结果。不改的话重跑 FF19 会写到旧位置，查看器也找不到 FF19 现有结果；
+  改了的话重跑会覆盖 registration_raw 里的结果。待定。
+- 剩余样本：FW7 / FW8 / FW11、WT 7 个。
+
+### FW2 / FW6 残留检查（12-02）
+
+同上两种检查。没有出现"某 label 擦了大半还剩一些"的情况。出图 7 张（同一目录）：
+
+- FW2 z=118：L1 在中间未标注的白质区里有一块孤立的岛（23,701 px），是手画的，不是配准留下的。像是擦白质时漏下的，待确认。
+- FW2 z=252：L1 289 px、L2 769 px 的小碎块，配准留下的。
+- FW6 z=86 / 193 / 207：L1 脱离主体的块（3.7k / 17.8k / 2.1k px），均为手画；z=193 那块覆盖一团密集的细胞，看着像有意画的。
+- FW6 z=452 / 458：L2 分成上下两大块（上块 23.5 万 / 19.8 万 px），主要是配准留下的，中间隔着组织裂缝，看着是同一结构被切开，倾向保留。

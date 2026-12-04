@@ -380,17 +380,31 @@ def load_regions_sidecar_ids(regions_mask_path):
 def load_regions_sidecar_damage_labels(regions_mask_path):
     """Sorted brush labels the guide mask's .regions.json sidecar marks as
     damage -- sample tissue with NO atlas counterpart (paint_mask.py's
-    "damage / no atlas counterpart" pseudo-region), [] without a sidecar or
+    "exclude / no atlas counterpart" pseudo-region), [] without a sidecar or
     the key. Same read-the-sidecar-instead-of-a-hand-copy rationale as
     load_regions_sidecar_ids: the pipeline unions these with the config's own
     mask.guide_regions.damage_labels, so a label marked damage in the GUI
     needs no config entry at all."""
+    return _load_regions_sidecar_label_list(regions_mask_path, "damage_labels")
+
+
+def load_regions_sidecar_fill_labels(regions_mask_path):
+    """Sorted brush labels the guide mask's .regions.json sidecar marks as
+    MISSING tissue -- a hole where the atlas has tissue and the sample lost
+    it (paint_mask.py's "fill / missing tissue" pseudo-region, or mode:
+    labels' reserved label 255). [] without a sidecar or the key. The
+    pipeline fills these in before registering; see
+    pipeline._build_guide_regions_from_labels."""
+    return _load_regions_sidecar_label_list(regions_mask_path, "fill_labels")
+
+
+def _load_regions_sidecar_label_list(regions_mask_path, key):
     sidecar = regions_sidecar_path(regions_mask_path)
     if not sidecar.exists():
         return []
     with open(sidecar, encoding="utf-8") as f:
         data = json.load(f)
-    return sorted(int(v) for v in (data.get("damage_labels") or []))
+    return sorted(int(v) for v in (data.get(key) or []))
 
 
 def structures_at_levels(structures, min_level, max_level):

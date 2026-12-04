@@ -216,7 +216,8 @@ not have.
 **Tissue with no atlas counterpart** — e.g. a hemisphere sample that locally
 crosses the midline, leaving a sliver of contralateral tissue a hemisphere
 atlas cannot match: paint it as its own label in the same guide-mask session
-and assign it to the "damage / no atlas counterpart" entry at the top of the
+and assign it to the "exclude / no atlas counterpart" entry (formerly labelled
+"damage / no atlas counterpart"; the file keys are still `damage_labels`) at the top of the
 ontology tree (or list the label under `mask.guide_regions.damage_labels` by
 hand — the exported sidecar records the GUI assignment, and the pipeline
 reads it automatically, so no config entry is needed). It is punched out of
@@ -225,6 +226,30 @@ instead of becoming a guide pair, and gets the same per-label keyframe
 interpolation as every other label, so a few planes suffice. Unlike
 `ignore_labels` ("pretend it was never painted"), this actively excludes
 those voxels from the objective.
+
+**Missing tissue** — the opposite case: a chunk of tissue the atlas has was
+lost from the sample (e.g. a piece of cortex torn out), leaving a hole.
+Excluding the hole only stops it from pulling; nothing then puts the atlas
+tissue that belongs there into it, so the neighbouring regions get stretched
+across. Instead, paint the hole roughly where the lost tissue used to be with
+the "fill / missing tissue" entry in guide mode, or the "Paint missing
+tissue" button (reserved label 255) in labels mode. The sidecar records it
+under `fill_labels` (or list it under `mask.guide_regions.fill_labels` by
+hand). Before registering, the pipeline then
+
+1. fills the dark voxels of the hole on the registration image with
+   intensity extended in from the surrounding tissue
+   (`mask_utils.fill_missing_tissue`; real tissue the brush strayed onto is
+   kept), and
+2. adds the hole to the sample side of the guide region(s) bordering it
+   (`mask_utils.assign_fill_to_neighbours`), so that guide's sample side is
+   the complete structure, like its atlas side. Set
+   `mask.guide_regions.fill_extend_guides: false` to skip this.
+
+The raw stack and `sample_fine` are untouched. The run writes
+`<name>_fill_region.nii.gz` and `<name>_fine_prep_filled.nii.gz` (registration
+grid) so the fill can be checked, and the hole can be left out of per-region
+volumes afterwards: atlas labels do land in it, but it holds no cells.
 
 **Check the mask before you spend hours registering with it:**
 

@@ -114,3 +114,159 @@ def interpolate_sparse_label_correction(keyframe_edits, original_labels):
             corrected[z] = np.where(inside, best_label, original_labels[z])
 
     return corrected
+
+
+# =====================================================================================
+# Missing tissue: filling a painted hole before registration
+# =====================================================================================
+# A chunk of cortex torn out of the sample is a hole the atlas does not have.
+# Left as it is, the image metric sees bright atlas cortex against a dark hole
+# and resolves the mismatch by dragging the neighbouring tissue across it, so
+# the regions next to the hole come out stretched. Excluding the hole from the
+# metric (damage_labels) only stops it from pulling; nothing then puts the
+# atlas tissue that belongs there INTO the hole. Filling it with tissue-like
+# intensity does: the hole now looks like tissue, and that tissue is what the
+# atlas region lands on.
+
+
+def _bbox_slices(mask, margin):
+    coords = np.nonzero(mask)
+    return tuple(slice(max(int(c.min()) - margin, 0), min(int(c.max()) + margin + 1, n))
+                 for c, n in zip(coords, mask.shape))
+
+
+def fill_missing_tissue(arr, region, tissue_threshold=None, smooth_sigma=1.0, margin=64,
+                        min_weight=0.1):
+    """Fill the dark voxels of a painted hole with intensity extended in from
+    the tissue around it. Returns (filled_arr, filled_mask, info).
+
+    arr: the image registration runs on (any float range). region: bool, the
+    painted hole -- roughly where the lost tissue used to be, so it may run
+    over real tissue at its edges and out past the brain surface.
+
+    Only voxels of `region` that are DARKER than tissue are replaced
+    (tissue_threshold, Otsu on the lightly smoothed image unless given), so a
+    brush that strayed onto real tissue costs nothing: that tissue is kept as
+    it is and becomes a source for the rest.
+
+    The fill is a multi-scale normalized convolution of the tissue voxels:
+    at Gaussian scale s, value = G_s(arr * tissue) / G_s(tissue), accepted
+    wherever G_s(tissue) > min_weight -- i.e. wherever enough tissue lies
+    within ~s voxels. s doubles from 1 until every voxel is covered, so the
+    rim of the hole takes the intensity of the tissue right next to it and
+    the middle takes a wider average. The result is smooth, without
+    texture: what it has to supply is "tissue is here, up to this outline",
+    which is what moves the atlas surface into the hole. Anything still
+    uncovered once s passes margin/3 (a hole with no tissue within `margin`
+    voxels) gets the median of the tissue around the hole.
+
+    Works on the hole's bounding box plus `margin`, so the cost is set by
+    the size of the hole, not of the volume.
+    """
+    arr = np.asarray(arr)
+    out = arr.astype(np.float32, copy=True)
+    region = np.asarray(region, dtype=bool)
+    filled = np.zeros(region.shape, dtype=bool)
+    info = {"region_voxels": int(region.sum()), "filled_voxels": 0, "kept_tissue_voxels": 0,
+            "threshold": None, "largest_sigma": None, "fallback_voxels": 0, "fill_value_median": None}
+    if not region.any():
+        return out, filled, info
+
+    sl = _bbox_slices(region, margin)
+    box = out[sl]
+    smoothed = ndimage.gaussian_filter(box, smooth_sigma) if smooth_sigma else box
+    if tissue_threshold is None:
+        from skimage.filters import threshold_otsu
+        whole = ndimage.gaussian_filter(out, smooth_sigma) if smooth_sigma else out
+        stride = tuple(slice(None, None, 2) for _ in range(whole.ndim))
+        tissue_threshold = float(threshold_otsu(whole[stride]))
+    info["threshold"] = float(tissue_threshold)
+
+    hole = region[sl]
+    # Classified on the smoothed image so isolated noise does not decide it,
+    # then grown back out over painted voxels that are dark in the RAW image:
+    # smoothing blurs tissue into the dark voxels lining the hole, and those
+    # would otherwise be left unfilled as a dark rim between tissue and fill.
+    target = hole & (smoothed < tissue_threshold)
+    dark = hole & (box < tissue_threshold)
+    for _ in range(int(np.ceil(3 * smooth_sigma)) if smooth_sigma else 0):
+        grown = target | (dark & ndimage.binary_dilation(target))
+        if np.array_equal(grown, target):
+            break
+        target = grown
+    # ...and never a voxel that is bright in the raw image: smoothing also
+    # pulls a thin sliver of real tissue at a corner of the hole under the
+    # threshold, and that tissue is to be kept, not painted over.
+    target &= dark
+    tissue = (smoothed >= tissue_threshold) & ~target
+    info["kept_tissue_voxels"] = int((hole & ~target).sum())
+    if not target.any():
+        return out, filled, info
+    if not tissue.any():
+        raise ValueError(
+            f"fill_missing_tissue: no tissue (smoothed intensity >= {tissue_threshold:.4g}) within "
+            f"{margin} voxels of the painted hole -- nothing to fill it from. Is the fill label "
+            f"painted on the right sample, and on the right grid?")
+
+    weight = tissue.astype(np.float32)
+    weighted = box * weight
+    values = np.zeros(box.shape, dtype=np.float32)
+    pending = target.copy()
+    sigma, max_sigma = 1.0, max(margin / 3.0, 1.0)
+    while pending.any() and sigma <= max_sigma:
+        den = ndimage.gaussian_filter(weight, sigma)
+        num = ndimage.gaussian_filter(weighted, sigma)
+        ok = pending & (den > min_weight)
+        values[ok] = num[ok] / den[ok]
+        pending &= ~ok
+        info["largest_sigma"] = sigma
+        sigma *= 2.0
+    if pending.any():
+        ring = ndimage.binary_dilation(hole, iterations=3) & tissue
+        source = box[ring] if ring.any() else box[tissue]
+        values[pending] = float(np.median(source))
+        info["fallback_voxels"] = int(pending.sum())
+
+    box[target] = values[target]
+    filled[sl] = target
+    info["filled_voxels"] = int(target.sum())
+    info["fill_value_median"] = float(np.median(values[target]))
+    return out, filled, info
+
+
+def assign_fill_to_neighbours(labels, fill_mask, candidate_labels, adjacency_voxels=2):
+    """Which guide region each voxel of a painted hole belongs to.
+
+    Returns (owner, counts): owner is an int32 array, the nearest candidate
+    label for every voxel of fill_mask and 0 elsewhere; counts is
+    {label: voxels}. Only candidates that actually border the hole (within
+    adjacency_voxels of it) are considered, so a hole in the cortex is never
+    handed to a guide region that merely happens to be the closest one
+    painted somewhere else. A hole bordering two regions is split between
+    them along the line equidistant from both.
+
+    Why it is needed: the atlas side of a guide region is the whole
+    structure, hole included, while its painted sample side stops at the
+    hole's edge. Left like that, the guide term pulls the atlas structure
+    into the tissue that is left -- squeezing exactly the part that should
+    have gone into the hole into its neighbours.
+    """
+    labels = np.asarray(labels)
+    fill_mask = np.asarray(fill_mask, dtype=bool)
+    owner = np.zeros(labels.shape, dtype=np.int32)
+    candidates = sorted({int(v) for v in candidate_labels})
+    if not fill_mask.any() or not candidates:
+        return owner, {}
+
+    sl = _bbox_slices(fill_mask, adjacency_voxels + 2)
+    lab, hole = labels[sl], fill_mask[sl]
+    ring = ndimage.binary_dilation(hole, iterations=adjacency_voxels) & ~hole
+    adjacent = sorted(set(int(v) for v in np.unique(lab[ring])) & set(candidates))
+    if not adjacent:
+        return owner, {}
+    source = np.isin(lab, adjacent)
+    idx = ndimage.distance_transform_edt(~source, return_distances=False, return_indices=True)
+    nearest = lab[tuple(idx)]
+    owner[sl] = np.where(hole, nearest, 0)
+    present, counts = np.unique(owner[sl][hole], return_counts=True)
+    return owner, {int(p): int(c) for p, c in zip(present, counts) if p}

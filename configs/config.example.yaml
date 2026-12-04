@@ -184,12 +184,22 @@ mask:
   #   # 半脑样本局部切过了中线，多出的对侧薄片在半球图谱里没有对应物。
   #   # 好处是和 guide 区域在同一次 paint_mask.py 会话里画（每个 label 独立做
   #   # 关键帧插值，薄片只需画几层），不用单独维护一份 damage 文件。画的时候在
-  #   # ontology 树顶部选 "damage / no atlas counterpart" 分配给该 label 即可，
+  #   # ontology 树顶部选 "exclude / no atlas counterpart" 分配给该 label 即可，
   #   # 导出的 sidecar 会记下 damage_labels，这里就【可以不写】（sidecar 自动
   #   # 读入，同 region_ids 的 fallback 逻辑；显式写的 atlas_ids/atlas_names/
   #   # ignore_labels 优先于 sidecar 的 damage 标记）。与 ignore_labels 的
   #   # 区别：ignore 是"当没画过"，damage 是"主动从 metric 里排除"。
   #   damage_labels: [9]
+  #
+  #   # 【可选】fill_labels：与 damage 相反，标记"图谱里有、样本上缺掉的组织"
+  #   # （比如皮层被撕掉一块留下的缺口）。paint_mask.py 里 guide 模式选
+  #   # "fill / missing tissue"，labels 模式点 "Paint missing tissue"（固定 label 255），
+  #   # sidecar 会记下 fill_labels，这里【可以不写】。配准前会：
+  #   #   1) 把缺口里偏暗的体素用周围组织的强度填上（只改配准用的图）；
+  #   #   2) 把缺口并入紧邻它的 guide 区域的样本侧轮廓（fill_extend_guides: false 可关）。
+  #   # 输出目录会多出 <name>_fill_region.nii.gz 和 <name>_fine_prep_filled.nii.gz 供检查。
+  #   fill_labels: [255]
+  #   fill_extend_guides: true
   #
   # 关键层间隔按结构选（实测 Dice：形状连续的大结构每 20 层够用，细长/弯曲的
   # 会崩）：cortex 每 20 层 0.82、cerebellum 每 20 层 0.90，但 corpus callosum

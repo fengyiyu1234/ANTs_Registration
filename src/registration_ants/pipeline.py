@@ -29,7 +29,7 @@ import ants
 import numpy as np
 import SimpleITK as sitk
 
-from . import (atlas_utils, brain_mask, cell_points, io_utils, preprocess, register,
+from . import (atlas_utils, brain_mask, cell_points, io_utils, mask_utils, preprocess, register,
                reposition, transforms)
 from .config import load_config
 
@@ -74,11 +74,17 @@ def _preprocess(img, prep_cfg):
 
 def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, atlas_structures,
                                      reposition_plan=None, reposition_fragments=None):
-    """(guide_triples, damage_hole): (atlas_region_img, sample_region_img,
-    weight) triples from ONE hand-painted multi-label volume plus atlas region
-    names, and a bool array (registration grid, or None) of voxels painted
-    with a damage_labels label -- sample tissue with no atlas counterpart,
-    for the caller to punch out of moving_mask.
+    """(guide_triples, damage_hole, fill_region): (atlas_region_img,
+    sample_region_img, weight) triples from ONE hand-painted multi-label
+    volume plus atlas region names; a bool array (registration grid, or None)
+    of voxels painted with a damage_labels label -- sample tissue with no
+    atlas counterpart, for the caller to punch out of moving_mask; and a bool
+    array (registration grid, or None) of voxels painted with a fill_labels
+    label -- a hole where the sample lost tissue the atlas has, for the
+    caller to fill in on the registration image (mask_utils.
+    fill_missing_tissue). Unless fill_extend_guides is false, each hole is
+    also added to the sample side of the guide region(s) bordering it, so
+    that guide's two sides describe the same, complete structure.
 
     Only the sample side is drawn by hand; the atlas side comes out of the
     annotation, so a region never has to be painted twice.
@@ -172,15 +178,28 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
             "configures them (atlas_ids/atlas_names/ignore_labels) -- using the config value.",
             sorted(overridden), sidecar_path.name)
     damage = config_damage | (sidecar_damage - overridden)
-    configured = sorted((set(ids_cfg) | set(names_cfg) | set(sidecar_ids)) - ignored - damage)
-    unconfigured = painted - set(configured) - ignored - damage
+    # fill_labels: the opposite of damage -- a hole where the sample LOST
+    # tissue the atlas has (paint_mask.py's "fill / missing tissue", or mode:
+    # labels' reserved label 255). Same sidecar-union and config-wins rules.
+    config_fill = {int(v) for v in (guide_cfg.get("fill_labels") or [])}
+    sidecar_fill = set(atlas_utils.load_regions_sidecar_fill_labels(guide_cfg["regions_mask"]))
+    fill_overridden = sidecar_fill & (set(ids_cfg) | set(names_cfg) | ignored | config_damage)
+    if fill_overridden:
+        logger.warning(
+            "Guide regions: label(s) %s are marked fill in %s but the config explicitly "
+            "configures them otherwise -- using the config value.",
+            sorted(fill_overridden), sidecar_path.name)
+    fill = (config_fill | (sidecar_fill - fill_overridden)) - damage
+    configured = sorted((set(ids_cfg) | set(names_cfg) | set(sidecar_ids)) - ignored - damage - fill)
+    unconfigured = painted - set(configured) - ignored - damage - fill
     if unconfigured:
         raise ValueError(
             f"mask.guide_regions.regions_mask contains painted label(s) {sorted(unconfigured)} with no "
             f"atlas_ids/atlas_names entry and no matching region_ids in {sidecar_path} -- they would be "
             "silently ignored. Add them, list them under ignore_labels if that is deliberate, list them "
-            "under damage_labels if they mark tissue with no atlas counterpart, or "
-            "re-export the mask from paint_mask.py so its sidecar covers them.")
+            "under damage_labels if they mark tissue with no atlas counterpart, under fill_labels "
+            "if they mark missing tissue, or re-export the mask from paint_mask.py so its sidecar "
+            "covers them.")
     if ignored & painted:
         logger.info("Guide regions: ignoring painted label(s) %s by config", sorted(ignored & painted))
     stale = ignored - painted
@@ -191,6 +210,26 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
     if stale_damage:
         raise ValueError(f"mask.guide_regions.damage_labels lists label(s) {sorted(stale_damage)} that are "
                          "not painted in regions_mask -- stale config, or the wrong mask file.")
+    stale_fill = config_fill - painted
+    if stale_fill:
+        raise ValueError(f"mask.guide_regions.fill_labels lists label(s) {sorted(stale_fill)} that are "
+                         "not painted in regions_mask -- stale config, or the wrong mask file.")
+    fill_region = None
+    fill_owner = None
+    if fill & painted:
+        fill_region = np.isin(regions_arr, sorted(fill))
+        logger.info("Guide regions: fill label(s) %s mark %d voxel(s) as missing tissue -- filled in "
+                    "on the registration image before registering",
+                    sorted(fill & painted), int(fill_region.sum()))
+        if guide_cfg.get("fill_extend_guides", True):
+            fill_owner, owned = mask_utils.assign_fill_to_neighbours(regions_arr, fill_region, configured)
+            if owned:
+                logger.info("Guide regions: missing-tissue voxels added to the sample side of the "
+                            "guide region(s) bordering them: %s",
+                            ", ".join(f"label {lab}: {n}" for lab, n in sorted(owned.items())))
+            else:
+                logger.warning("Guide regions: no guide region borders the missing-tissue hole, so "
+                               "no guide outline was extended into it (the image is still filled).")
     damage_hole = None
     if damage:
         damage_hole = np.isin(regions_arr, sorted(damage))
@@ -253,6 +292,8 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
                     "matched -- the exclusion covers the whole region, leaving nothing to guide.")
 
         sample_arr = regions_arr == label
+        if fill_owner is not None:
+            sample_arr |= fill_owner == label
         if not sample_arr.any():
             raise ValueError(
                 f"mask.guide_regions.{source} is configured but nothing is painted with "
@@ -270,7 +311,7 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
                             origin=sample_ref.origin, direction=sample_ref.direction),
             weight,
         ))
-    return out, damage_hole
+    return out, damage_hole, fill_region
 
 
 def _log_atlas_face_clearance(atlas_annotation, configured_margin):
@@ -611,6 +652,74 @@ def run_pipeline(config_path):
                             "which as moving_mask stops the Affine from scaling the sample up. Check the "
                             "polarity (nonzero = USED in the metric).", 100 * coverage)
 
+    guide_regions = None
+    guide_damage_hole = None
+    guide_fill_region = None
+    guide_cfg = mask_cfg.get("guide_regions")
+    if isinstance(guide_cfg, dict):
+        guide_regions, guide_damage_hole, guide_fill_region = _build_guide_regions_from_labels(
+            guide_cfg, sample_fine_prep, atlas_annotation, atlas_structures,
+            reposition_plan, reposition_fragments)
+    elif guide_cfg:
+        guide_regions = []
+        for gr in guide_cfg:
+            atlas_outline = ants.image_read(gr["atlas_outline_path"])
+            sample_outline = ants.image_read(gr["sample_outline_path"])
+            guide_regions.append((atlas_outline, sample_outline, gr.get("weight", 1.0)))
+        logger.info("Loaded %d guide region(s): %s", len(guide_regions),
+                    [gr["sample_outline_path"] for gr in guide_cfg])
+
+    if guide_damage_hole is not None and guide_damage_hole.any():
+        # Same moving_mask semantics as sample_damage_mask_path (see the
+        # comment above prealign_moving_mask); ANDed with it when both exist.
+        keep = (sample_mask.numpy() > 0) if sample_mask is not None \
+            else np.ones(sample_fine_prep.shape, dtype=bool)
+        newly_excluded = int((keep & guide_damage_hole).sum())
+        keep &= ~guide_damage_hole
+        sample_mask = ants.from_numpy(keep.astype("float32"), spacing=sample_fine_prep.spacing,
+                                      origin=sample_fine_prep.origin,
+                                      direction=sample_fine_prep.direction)
+        logger.info("Merged guide-mask damage label(s) into moving_mask: %d voxel(s) newly excluded, "
+                    "%.1f%% of the registration grid participates", newly_excluded, 100 * keep.mean())
+
+    if guide_fill_region is not None and guide_fill_region.any():
+        # Missing tissue: fill the painted hole on the image registration runs
+        # on -- after preprocessing, so the fill is in the same intensity
+        # range as the tissue it is extended from, and before the auto brain
+        # mask, so the pre-alignment silhouette includes it. Only this
+        # in-memory registration image changes; the raw stack, sample_fine
+        # and everything cells are measured on are untouched.
+        filled_arr, filled_mask, fill_info = mask_utils.fill_missing_tissue(
+            sample_fine_prep.numpy(), guide_fill_region)
+        sample_fine_prep = ants.from_numpy(filled_arr, spacing=sample_fine_prep.spacing,
+                                           origin=sample_fine_prep.origin,
+                                           direction=sample_fine_prep.direction)
+        logger.info("Missing-tissue fill: %d of %d painted voxel(s) filled (%d already tissue, kept); "
+                    "tissue threshold %.4g, fill median %s, largest scale %s voxel(s), %d fallback "
+                    "voxel(s)", fill_info["filled_voxels"], fill_info["region_voxels"],
+                    fill_info["kept_tissue_voxels"], fill_info["threshold"],
+                    f"{fill_info['fill_value_median']:.4g}" if fill_info["fill_value_median"] is not None
+                    else "n/a", fill_info["largest_sigma"], fill_info["fallback_voxels"])
+        if fill_info["fallback_voxels"]:
+            logger.warning("Missing-tissue fill: %d voxel(s) had no tissue near enough and got the "
+                           "median tissue intensity -- check %s_fine_prep_filled.nii.gz",
+                           fill_info["fallback_voxels"], sample["name"])
+        if sample_mask is not None:
+            excluded = int((guide_fill_region & (sample_mask.numpy() == 0)).sum())
+            if excluded:
+                logger.warning("Missing-tissue fill: %d filled voxel(s) are also excluded by "
+                               "moving_mask (a damage mask), so the fill does nothing there.", excluded)
+        # On the registration grid, for checking the fill by eye and for
+        # leaving the hole out of per-region volumes afterwards.
+        fill_region_path = output_dir / f"{sample['name']}_fill_region.nii.gz"
+        ants.image_write(ants.from_numpy(guide_fill_region.astype("float32"),
+                                         spacing=sample_fine_prep.spacing,
+                                         origin=sample_fine_prep.origin,
+                                         direction=sample_fine_prep.direction), str(fill_region_path))
+        filled_path = output_dir / f"{sample['name']}_fine_prep_filled.nii.gz"
+        ants.image_write(sample_fine_prep, str(filled_path))
+        logger.info("Wrote %s and %s", fill_region_path, filled_path)
+
     auto_brain_mask_cfg = mask_cfg.get("auto_brain_mask")
     if auto_brain_mask_cfg:
         params = auto_brain_mask_cfg if isinstance(auto_brain_mask_cfg, dict) else {}
@@ -648,35 +757,6 @@ def run_pipeline(config_path):
         # genuinely has no counterpart, and is 1 nearly everywhere else, so it
         # does not hide un-covered atlas territory the way a silhouette does.
         prealign_moving_mask = auto_mask_img
-
-    guide_regions = None
-    guide_damage_hole = None
-    guide_cfg = mask_cfg.get("guide_regions")
-    if isinstance(guide_cfg, dict):
-        guide_regions, guide_damage_hole = _build_guide_regions_from_labels(
-            guide_cfg, sample_fine_prep, atlas_annotation, atlas_structures,
-            reposition_plan, reposition_fragments)
-    elif guide_cfg:
-        guide_regions = []
-        for gr in guide_cfg:
-            atlas_outline = ants.image_read(gr["atlas_outline_path"])
-            sample_outline = ants.image_read(gr["sample_outline_path"])
-            guide_regions.append((atlas_outline, sample_outline, gr.get("weight", 1.0)))
-        logger.info("Loaded %d guide region(s): %s", len(guide_regions),
-                    [gr["sample_outline_path"] for gr in guide_cfg])
-
-    if guide_damage_hole is not None and guide_damage_hole.any():
-        # Same moving_mask semantics as sample_damage_mask_path (see the
-        # comment above prealign_moving_mask); ANDed with it when both exist.
-        keep = (sample_mask.numpy() > 0) if sample_mask is not None \
-            else np.ones(sample_fine_prep.shape, dtype=bool)
-        newly_excluded = int((keep & guide_damage_hole).sum())
-        keep &= ~guide_damage_hole
-        sample_mask = ants.from_numpy(keep.astype("float32"), spacing=sample_fine_prep.spacing,
-                                      origin=sample_fine_prep.origin,
-                                      direction=sample_fine_prep.direction)
-        logger.info("Merged guide-mask damage label(s) into moving_mask: %d voxel(s) newly excluded, "
-                    "%.1f%% of the registration grid participates", newly_excluded, 100 * keep.mean())
 
     init_cfg = reg_cfg.get("initial_transform") or {}
     initial_transform = init_cfg.get("path")

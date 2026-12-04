@@ -314,7 +314,7 @@ def load_config(path):
             raise ValueError(
                 f"mask.guide_regions.atlas_exclude_ids has label(s) {sorted(stray)} with no matching "
                 "atlas_ids/atlas_names/regions_mask-sidecar entry to exclude from")
-        for key in ("ignore_labels", "damage_labels"):
+        for key in ("ignore_labels", "damage_labels", "fill_labels"):
             raw = guide_cfg.get(key) or []
             if not isinstance(raw, (list, tuple)):
                 raise ValueError(f"mask.guide_regions.{key} must be a list of painted labels (integers)")
@@ -339,6 +339,31 @@ def load_config(path):
                 f"mask.guide_regions label(s) {sorted(guided_damage)} appear in damage_labels AND in "
                 "atlas_ids/atlas_names -- a label cannot both mark tissue with no atlas counterpart "
                 "and be pulled toward an atlas region.")
+        # fill_labels: a painted hole where the sample LOST tissue the atlas
+        # has. Filled in on the registration image and folded into the
+        # adjacent guide region -- see pipeline._build_guide_regions_from_labels.
+        for other in ("ignore_labels", "damage_labels"):
+            both = set(guide_cfg["fill_labels"]) & set(guide_cfg[other])
+            if both:
+                raise ValueError(
+                    f"mask.guide_regions label(s) {sorted(both)} appear in both fill_labels and "
+                    f"{other} -- pick one per label.")
+        guided_fill = set(guide_cfg["fill_labels"]) & (set(guide_cfg["atlas_ids"])
+                                                       | set(guide_cfg["atlas_names"]))
+        if guided_fill:
+            raise ValueError(
+                f"mask.guide_regions label(s) {sorted(guided_fill)} appear in fill_labels AND in "
+                "atlas_ids/atlas_names -- a fill label marks a hole, not a region; the hole joins "
+                "the guide region that borders it automatically.")
+        # Whether the hole joins the sample side of the guide region next to
+        # it. On by default: without it that guide's sample outline lacks the
+        # hole while its atlas outline is the whole structure, and the guide
+        # term squeezes the atlas region into the tissue that is left -- the
+        # very distortion filling is meant to prevent.
+        extend = guide_cfg.get("fill_extend_guides", True)
+        if not isinstance(extend, bool):
+            raise ValueError("mask.guide_regions.fill_extend_guides must be true or false")
+        guide_cfg["fill_extend_guides"] = extend
         weight = guide_cfg.get("weight", 1.0)
         if isinstance(weight, dict):
             guide_cfg["weight"] = {int(k): float(v) for k, v in weight.items()}

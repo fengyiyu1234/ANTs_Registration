@@ -312,7 +312,8 @@ def test_guide_damage_labels(tmp_dir):
     guide_cfg = {"regions_mask": str(regions_path), "voxel_size_um": [20.0, 20.0, 20.0],
                  "atlas_ids": {1: [5]}, "atlas_names": {}, "atlas_exclude_ids": {},
                  "weight": 1.0, "damage_labels": [9]}
-    triples, hole = pipeline._build_guide_regions_from_labels(guide_cfg, sample_ref, ann_img, structures)
+    triples, hole, fill = pipeline._build_guide_regions_from_labels(guide_cfg, sample_ref, ann_img, structures)
+    assert fill is None, "no fill label painted -> no fill region"
     assert len(triples) == 1, "damage label must not become a guide pair"
     assert hole is not None and hole.dtype == bool and hole.shape == shape
     assert np.array_equal(hole, regions == 9), "hole must cover exactly the damage-label voxels"
@@ -339,7 +340,7 @@ def test_guide_damage_labels(tmp_dir):
     sidecar_path = tmp_dir / "guide_damage_regions.regions.json"
     sidecar_path.write_text(json.dumps({"region_ids": {"1": [5]}, "damage_labels": [9]}))
     try:
-        triples, hole = pipeline._build_guide_regions_from_labels(
+        triples, hole, _fill = pipeline._build_guide_regions_from_labels(
             dict(guide_cfg, damage_labels=[]), sample_ref, ann_img, structures)
         assert len(triples) == 1 and hole is not None and np.array_equal(hole, regions == 9), \
             "sidecar damage_labels must be honored without a config entry"
@@ -348,6 +349,123 @@ def test_guide_damage_labels(tmp_dir):
 
     print("   OK (damage label excluded from guide pairs, hole exact, sidecar fallback works, "
           "unconfigured/stale still raise)")
+
+
+def test_fill_missing_tissue():
+    print("8. mask_utils.fill_missing_tissue + assign_fill_to_neighbours...")
+    from registration_ants import mask_utils
+
+    # A slab of "cortex" (1.0) on background (0.0), with a bite taken out of
+    # its outer surface -- the hole a torn-out chunk leaves.
+    arr = np.zeros((20, 40, 40), dtype=np.float32)
+    arr[:, 5:30, :] = 1.0
+    arr[:, 15:30, 15:25] = 0.0          # the missing chunk, opening onto the surface at y=30
+    region = np.zeros(arr.shape, dtype=bool)
+    region[:, 14:32, 13:27] = True      # painted roughly: runs onto real tissue and past the surface
+
+    filled, filled_mask, info = mask_utils.fill_missing_tissue(arr, region, tissue_threshold=0.5,
+                                                               smooth_sigma=0)
+    hole = np.zeros(arr.shape, dtype=bool)
+    hole[:, 15:30, 15:25] = True
+    outside = region & (np.arange(40)[None, :, None] >= 30)
+    # Exactly the dark painted voxels are replaced: the hole AND the bit of
+    # background past the surface the brush covered; real tissue is kept.
+    assert np.array_equal(filled_mask, region & (arr < 0.5)), "only dark painted voxels are filled"
+    # With the default smoothing the dark voxels lining the hole must still be
+    # filled (no dark rim), and still no real tissue may be replaced.
+    _, smooth_mask, _ = mask_utils.fill_missing_tissue(arr, region, tissue_threshold=0.5)
+    assert smooth_mask[hole].all(), "no dark rim left inside the hole"
+    assert not (smooth_mask & (arr >= 0.5)).any(), "real tissue is never replaced"
+    assert info["kept_tissue_voxels"] == int((region & (arr >= 0.5)).sum())
+    assert np.allclose(filled[hole], 1.0, atol=1e-3), "the hole takes the surrounding tissue's intensity"
+    assert np.array_equal(filled[~region], arr[~region]), "nothing outside the painted region changes"
+    assert info["fallback_voxels"] == 0 and outside.any()
+
+    # Brighter tissue on one side of the hole than the other -> the fill
+    # follows its neighbours rather than a single global value.
+    graded = arr.copy()
+    graded[:, 5:30, :20] = 0.6
+    out, _, _ = mask_utils.fill_missing_tissue(graded, region, tissue_threshold=0.3)
+    assert out[10, 25, 16] < out[10, 25, 23], "each side of the hole follows its own neighbour"
+
+    # Nothing to fill from -> loud error, not a silent zero fill.
+    try:
+        mask_utils.fill_missing_tissue(np.zeros((10, 10, 10), np.float32),
+                                       np.ones((10, 10, 10), bool), tissue_threshold=0.5)
+        assert False, "no tissue at all must raise"
+    except ValueError:
+        pass
+
+    # Neighbour assignment: a hole between labels 1 and 2 is split between
+    # them; label 3 is a candidate but does not border the hole -> gets none.
+    labels = np.zeros((10, 30, 10), dtype=np.int32)
+    labels[:, 0:10] = 1
+    labels[:, 20:30] = 2
+    labels[0, 0, 0] = 3
+    labels[:, 10:20] = 255
+    owner, counts = mask_utils.assign_fill_to_neighbours(labels, labels == 255, [1, 2, 3])
+    assert set(counts) == {1, 2}, counts
+    assert (owner[:, 10:15] == 1).all() and (owner[:, 15:20] == 2).all(), "split at the midline"
+    assert (owner[labels != 255] == 0).all()
+    _, none = mask_utils.assign_fill_to_neighbours(labels, labels == 255, [3])
+    assert none == {}, "a candidate that does not border the hole gets nothing"
+    print("   OK (only dark painted voxels filled, follows neighbours, no-source raises, "
+          "hole split between bordering guides)")
+
+
+def test_guide_fill_labels(tmp_dir):
+    print("9. pipeline._build_guide_regions_from_labels fill_labels...")
+    import json
+    import ants
+    from registration_ants import pipeline
+
+    shape = (8, 6, 4)
+    sample_ref = ants.from_numpy(np.zeros(shape, dtype=np.float32), spacing=(20.0, 20.0, 20.0))
+    regions = np.zeros(shape, dtype=np.uint8)
+    regions[1:5, 1:5, 1:3] = 1      # cortex as painted: real tissue only
+    regions[3:5, 3:5, 1:3] = 255    # ...with a chunk missing, painted as fill
+    regions_path = tmp_dir / "guide_fill_regions.nii.gz"
+    ants.image_write(ants.from_numpy(regions.astype(np.float32)), str(regions_path))
+
+    annotation = np.zeros(shape, dtype=np.float32)
+    annotation[1:5, 1:5, 1:3] = 5   # the atlas has the whole structure
+    ann_img = ants.from_numpy(annotation, spacing=(20.0, 20.0, 20.0))
+    structures = {5: {"name": "testregion", "structure_id_path": [5]}}
+    base = {"regions_mask": str(regions_path), "voxel_size_um": [20.0, 20.0, 20.0],
+            "atlas_ids": {}, "atlas_names": {}, "atlas_exclude_ids": {}, "weight": 1.0,
+            "damage_labels": [], "ignore_labels": []}
+
+    # From the sidecar alone, the way paint_mask.py's mode: labels writes it.
+    sidecar_path = tmp_dir / "guide_fill_regions.regions.json"
+    sidecar_path.write_text(json.dumps({"region_ids": {"1": [5]}, "fill_labels": [255]}))
+    try:
+        triples, hole, fill = pipeline._build_guide_regions_from_labels(base, sample_ref, ann_img, structures)
+        assert hole is None
+        assert len(triples) == 1, "the fill label must not become a guide pair of its own"
+        assert np.array_equal(fill, regions == 255), "fill region = exactly the fill-label voxels"
+        sample_side = triples[0][1].numpy() > 0
+        assert np.array_equal(sample_side, annotation > 0),             "the hole joins the bordering guide, so its sample side is the whole structure again"
+
+        triples, _, _ = pipeline._build_guide_regions_from_labels(
+            dict(base, fill_extend_guides=False), sample_ref, ann_img, structures)
+        assert np.array_equal(triples[0][1].numpy() > 0, regions == 1),             "fill_extend_guides: false leaves the guide as painted"
+    finally:
+        sidecar_path.unlink()
+
+    # Without the sidecar the label is unconfigured and must be refused,
+    # pointing at fill_labels; with a config entry it works.
+    try:
+        pipeline._build_guide_regions_from_labels(dict(base, atlas_ids={1: [5]}), sample_ref,
+                                                  ann_img, structures)
+        assert False, "unconfigured fill label must raise"
+    except ValueError as e:
+        assert "fill_labels" in str(e)
+    _, _, fill = pipeline._build_guide_regions_from_labels(
+        dict(base, atlas_ids={1: [5]}, fill_labels=[255]), sample_ref, ann_img, structures)
+    assert fill is not None and fill.sum() == (regions == 255).sum()
+
+    print("   OK (fill from sidecar or config, not a guide pair, hole folded into the bordering "
+          "guide, opt-out works, unconfigured raises)")
 
 
 def main():
@@ -361,6 +479,8 @@ def main():
     test_assign_cell_regions(tmp_dir)
     test_apply_atlas_variant()
     test_guide_damage_labels(tmp_dir)
+    test_fill_missing_tissue()
+    test_guide_fill_labels(tmp_dir)
 
     print("\nALL SMOKE TESTS PASSED")
 
