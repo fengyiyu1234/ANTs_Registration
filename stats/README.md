@@ -15,6 +15,7 @@ qc_depth.py        逐层解析深度：细胞在哪一层"消失"，哪些是�
 region_maps.py     把逐区统计量画到图谱体积上（level 折叠在这里）
 plot_heatmaps.py   静态热图：冠状面 + 矢状面各若干张
 test_stats.py      合成数据自测，不碰真实数据
+tsc_ctx/           TSC FF vs FW 的 cortical plate 主分析（2026-12-11 起用这个）
 configs/           样本/分组/区域集配置
 ```
 
@@ -515,6 +516,61 @@ python tools/stats_view.py
    HPF 的值。否则 L5 图只会点亮那些自身标签恰好在 L5 的零星体素。
 3. **灰色 = 没有结果，不是没有差异。** 可能是没被检验、被覆盖率/最小计数过滤、
    或门控下祖先不显著所以根本没往下测。未校正层的图会在标题里标 `EXPLORATORY`。
+
+## TSC FF vs FW：cortical plate 主分析（`tsc_ctx/`）
+
+2026-12-11 定的方案，TSC 16 个样本（FF 8 / FW 8）的正式组间比较用这个。和上面的
+`group_stats.py` / `block_stats.py` 相互独立，只复用 `ontology.py`、`region_volumes.py`、`plot_style.py`。
+
+### 方案
+
+| 分析 | 样本 | 类别（颜色合并 / 分颜色） | 模型 |
+|---|---|---|---|
+| `4ch` | 新批次 5 vs 5 | 5 / 15：astro、oligo、progenitor、glia_neg、non_glia × GFP/RFP/GFP_RFP | Welch |
+| `3ch` | 全部 8 vs 8 | 3 / 9：Sox9+、Sox9− glia、Sox9− non-glia × 三色 | OLS：组 + 批次（新/旧） |
+| `tf` | 新批次 5 vs 5 | 全部 Sox9/Olig2 核：仅 Sox9、仅 Olig2、共表达 | Welch |
+
+- **分组**：FF = FF6/8/9/11/19 + TSC8/12q/12t；FW = FW2/6/7/8/11 + TSC10/11/18。效应都是 FF 相对 FW。
+- **分类**：有 marker 时不看 YOLO 的 neuron/glia（any MADM + Sox9 = astro）；双阴时才按 neuron/glia 分。
+  `3ch` 完全忽略 Olig2，新样本的 `neuron_Olig2` 归 non-glia，和旧样本口径一致。
+- **颜色**：红绿细胞的 Tsc 等位基因相同，颜色没有基因型含义；两版都出，合并版是主结果。
+- **脑区**：Cortical plate（695）和 Isocortex / OLF / HPF，都去掉嗅球（507、151、1016）。不做更细的脑区。
+- **主指标（两个并列）**：每类细胞的绝对数量（半脑，log2），和该类占本区全部 MADM 细胞的比例（logit）；
+  `tf` 是三类核的数量和共表达占 Sox9+ / 占 Olig2+ 的比例。数量回答"有没有变多"，比例回答"增加是否偏向某一类"。
+  密度是次要指标；体积只描述。体积和细胞归区都来自配准标签（labels_in_sample），配准边界误差会同时进入两者。
+- **多重比较**：BH，按 分析 × 颜色方案 × 指标 × （cortical plate | 三个亚区）分 family。
+  主要 = cortical plate 颜色合并；次要 = 亚区颜色合并、cortical plate 分颜色；亚区分颜色只作探索。
+- `4ch` 的 10 个样本也在 `3ch` 里，两者不能互相验证。
+- **稳健性**：精确置换、留一法、新旧批次各自的效应，以及三个敏感性版本：
+  `glia_strict`（marker 只在 YOLO glia 上才算）、`chance_corrected`（扣除随机共定位）、
+  `aligned_only`（去掉 Sox9–Olig2 错位的样本）。
+
+### 跑法
+
+```bash
+cp stats/configs/tsc_ctx.example.yaml stats/configs/tsc_ctx.yaml
+sbatch stats/tsc_ctx/extract.slurm        # 每个样本一个任务：提取 + 通道错位检查，约 5 分钟/样本
+python -m stats.tsc_ctx.run_stats --config stats/configs/tsc_ctx.yaml     # 约 1 分钟
+python -m stats.tsc_ctx.test_tsc_ctx      # 自测
+```
+
+提取结果缓存在 `<output_dir>/cache/`；重跑配准或检测后缓存会自动失效（看文件大小和修改时间），
+重新 `sbatch` 即可。统计设置改了只需重跑 `run_stats`。
+
+| 文件 | 内容 |
+|---|---|
+| `report.md` | 结果汇总、异常、每样本 QC |
+| `tsc_ctx_stats.xlsx` | 全部结果，ReadMe sheet 有每一列的定义 |
+| `figures/*_pooled.png` / `figures/by_color/` | 颜色合并 / 分颜色 |
+| `figures/*_effects.png` | 效应量，主分析和三个敏感性版本并排 |
+| `tests.csv`、`per_sample_values.csv`、`qc_per_sample.csv`、`anomalies.csv` | 原始表 |
+
+### 两个检查怎么读
+
+- **随机共定位**：把 Sox9/Olig2 核平移 40 px（26 µm）再匹配一次，剩下的阳性率就是随机水平。真实的核互不重叠，
+  所以这是上限，`chance_corrected` 是过度校正。
+- **通道错位**（`channel_offset.py`）：cortical plate 按约 1.1 mm 分块，量两个通道之间的位移峰。超过 20% 的块
+  偏移 > 5 px 就算错位。检测端每个 tile 只有一个平移，tile 在通道间有倾斜时，部分深度会留下几个 px 的偏移。
 
 ## 固定图谱小块：`block_stats.py`
 

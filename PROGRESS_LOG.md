@@ -3359,3 +3359,68 @@ FW7、FF9 已跑完。FF8 / FW2 / FF11 的 mask 都有上面的整层关键帧�
 
 背侧前端已解决。mask 标签只到 512 层（530 是空关键帧），腹侧末端没有明显改善。
 FW2 run2 用户在 viewer 里看过，认可。至此排队的样本全部跑完。
+
+## 2026-12-11：TSC FF vs FW cortical plate 统计流程（`stats/tsc_ctx/`）+ 第一次结果
+
+### 做了什么
+
+- 和用户定了方案（写在 `stats/README.md` 的 "TSC FF vs FW" 一节），新建 `stats/tsc_ctx/`：
+  `common.py`（配置、脑区、分类）、`extract.py`（每样本提取）、`channel_offset.py`（通道错位 QC）、
+  `models.py`（检验）、`tables.py`、`run_stats.py`、`report.py`、`figures.py`、`test_tsc_ctx.py`、`extract.slurm`；
+  配置 `stats/configs/tsc_ctx.example.yaml`。没有改已有的 stats 模块。未提交 git。
+- 16 个样本在 HPC 提取完（compute_partners / short），结果在 `X:/Fengyi/stats/1211_01_tsc_ctx/`。
+
+### 关键决定（用户）
+
+- 只做 TSC，FF 和 FW 两组；EGFR 暂不管。统计放在本仓库，不和 brain_detector 合并。
+- 红绿的 Tsc 等位基因相同，颜色只为展示；分颜色、不分颜色各出一版。
+- 只比较 cortical plate 和三个亚区。用户说明所有样本年龄、体重、窝别、清透条件一致，有异常要指出。
+
+### 结果（FF 相对 FW）
+
+- **主要检验（cortical plate，颜色合并）没有一项过 BH**：4ch 0/5，3ch 0/3，全部核共表达 0/2。
+- 次要里只有一项过 BH：3ch 分颜色的 Sox9− glia、RFP，占比 2.79% → 2.19%，OR 0.78，p_adj 0.0498
+  （密度 p_adj 0.022）。颜色合并后 p 0.045、p_adj 0.135。颜色没有基因型含义，RFP 占比本身两组也不同，不宜单独当结论。
+- 线索：全部核的"共表达占 Sox9+"主分析 32.4% → 21.8%，p 0.084；去掉错位的 FF8、FW2 后（4 vs 4）35.1% → 25.0%，
+  p 0.006，p_adj 0.013。剔除标准只看通道错位、和组别无关、两组各去一个，但是看过主结果之后才加的，只能当线索。
+
+### 异常
+
+1. **新批次体积**：cortical plate FW 10.8–22.1、FF 20.4–30.5 mm³（p 0.013），旧批次方向相反（组×批次 p 0.011）。
+   16 个样本的 z 步长（8 µm）和 tile 间距都一致，不是成像设置；FW7/8/11 的细胞范围前后只有 5.3–6.7 mm，FF 多为 7.8–8.0 mm
+   （FW11 没有嗅球，但嗅球不在统计区内）。
+2. **Olig2 在 neuron 形态 MADM 细胞上等于随机**：真实 5.7–10.2%，平移后 5.5–9.2%，4 个样本按 ±5…40 px、±1…4 层扫描都没有峰；
+   glia 形态 16–25% vs 12–17%，峰在零位移，说明对齐没问题。oligo 里约 83% 是 neuron 形态，所以 oligo
+   这一类大部分是随机共定位，看 `glia_strict` 版本。
+3. **Sox9 随机共定位率两组不同**（新批次 FF 19.3% vs FW 15.2%，p 0.006），会抬高 FF 的 astro：
+   astro OR 1.24，扣除后 1.07。
+4. **Sox9–Olig2 局部错位**：FF8（36% 的块偏移 > 5 px）、FW2（30%），随深度变化；其余 ≤ 3%。
+   FF8 的共表达占 Sox9+ 只有 9%，其余 21–40%。
+5. **soma–Sox9 错位**：TSC11 76%、FW6 63%、TSC12t 57%、TSC12q 51%、TSC18 39%、FF6 31%（块内细胞少，比上一项噪声大）。
+   偏移中位数 3–6 px，匹配半径约 9 px。
+6. TSC10 的 RFP 占比 44%，其余 27–36%。
+
+### 下一步
+
+- 用户看 `report.md` / xlsx；决定 oligo、progenitor 是否改成只算 glia 形态。
+- FF8、FW2 的 Sox9–Olig2 对齐：在 brain_detector 的 Stage 2.5 里加随 z 变化的偏移，或 Stage 4 前按块校正，再重跑这两个样本。
+- 体积差异请用户核对样本记录。
+
+### 2026-12-11（续）绝对数量改为主指标；体积的来源
+
+- 用户要求：绝对数量和比例同时作为主指标（神经元也可能增加，只看比例会漏掉）。`run_stats` 里 count 行改为 primary/secondary，
+  报告和图（`*_count_pooled.png`、`by_color/*_count_*.png`、`nuclei_count.png`）都加了数量。
+- 新批次 cortical plate 数量（5:5）：astro 1.80 倍（p_adj 0.008），non-glia 1.48 倍（p 0.06），仅 Sox9 核 1.85 倍（p_adj 0.017），
+  共表达核 1.02 倍。旧批次方向相反（Sox9+ 0.88 倍，组×批次 p 0.033）。
+- 体积 = labels_in_sample（图谱标签用逆变换贴到样本空间的 20 µm 体素）在 brain mask 内的体素数。和配准无关的核对（新批次）：
+  全样本 mask 体积 FF/FW 1.27（p 0.13），全样本 MADM 细胞总数 1.51（p 0.037），cortical plate 体积 1.66（p 0.013），
+  所以体积差可能被配准放大，细胞数差异不是配准造成的。新批次两个仿射开关在 FF 4/5、FW 2/5 打开，待统一后重跑 FF6、FW6、FW8、FW11。
+
+### 2026-12-11（续）FF6、FW6、FW8、FW11 用统一的仿射设置重跑配准（HPC）
+
+- 起因：新批次里 FF8/9/11/19、FW2/7 开了 `affine_brain_silhouette` / `affine_volume_init`，这 4 个没开（FF 1 个、FW 3 个），组间配准口径不一致。
+- `configs/guided_hpc/TSC_<S>_guided.yaml`：由 `configs/TSC_<S>_guided.yaml` 复制，只把 X:/Y: 换成 /rsstu、写入 Linux 图谱路径、加两个开关；guide mask 不变。
+- 旧结果改名为 `DeMBA_P5_archive_run1`（记在 `queue_1210.log`）。`local_scripts/register_guided.slurm`（compute_partners / short，16 核 / 32G / 2 h，只用 CPU）：
+  FF6 2671000、FW6 2671001、FW8 2671002、FW11 2671003。
+- 注意：这 4 个 mask 画于 12-02 ～ 12-07，早于 12-10 的 mask 检查标准，没有用 `mask_qc.py` 检查过。
+- 跑完后：`sbatch stats/tsc_ctx/extract.slurm`（缓存自动失效）+ `run_stats`。

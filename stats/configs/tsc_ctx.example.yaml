@@ -1,0 +1,54 @@
+# TSC cortical-plate group statistics (stats/tsc_ctx/). See stats/README.md.
+#   cp stats/configs/tsc_ctx.example.yaml stats/configs/tsc_ctx.yaml
+# X:/ and Y:/ paths are translated to /rsstu when run on the HPC.
+
+registration_root: X:/Fengyi/registration_ants
+run_subdir: DeMBA_P5            # <registration_root>/<sample>/<run_subdir>
+ontology_json: Y:/Fengyi/Registration_ants/atlas/DeMBA/CCF_v3_ontology.json
+output_dir: X:/Fengyi/stats/1211_01_tsc_ctx
+
+# Differences are always reported as `case` minus `control`.
+groups: {control: FW, case: FF}
+
+# batch: old = 3-channel samples (GFP/RFP/Sox9); new = 4-channel (+ Olig2).
+samples:
+  TSC_FW2:  {group: FW, batch: new}
+  TSC_FW6:  {group: FW, batch: new}
+  TSC_FW7:  {group: FW, batch: new}
+  TSC_FW8:  {group: FW, batch: new}
+  TSC_FW11: {group: FW, batch: new}
+  TSC10:    {group: FW, batch: old}
+  TSC11:    {group: FW, batch: old}
+  TSC18:    {group: FW, batch: old}
+  TSC_FF6:  {group: FF, batch: new}
+  TSC_FF8:  {group: FF, batch: new}
+  TSC_FF9:  {group: FF, batch: new}
+  TSC_FF11: {group: FF, batch: new}
+  TSC_FF19: {group: FF, batch: new}
+  TSC8:     {group: FF, batch: old}
+  TSC12q:   {group: FF, batch: old}
+  TSC12t:   {group: FF, batch: old}
+
+# Regions. `primary` is the confirmatory one; `sub` are its three parts.
+regions:
+  primary: {CTXpl: 695}
+  sub: {Isocortex: 315, OLF: 698, HPF: 1089}
+# Removed, subtree included, from every region above: main / accessory
+# olfactory bulb and olfactory nerve layer (missing in FW11, 29% covered in TSC10).
+exclude_ids: [507, 151, 1016]
+
+alpha: 0.05
+
+# Chance-colocalization test: TF nuclei are moved by this many raw px (0.65 um)
+# in +x, -x, +y, -y and matched again.
+chance_shift_px: 40
+
+# Colocalization thresholds the detector used (brain_detector z_linker.tf).
+max_center_dist_ratio: 0.35
+nucleus_iomin: 0.7
+
+# A sample counts as misaligned between Sox9 and Olig2 (channel_offset.py) if more
+# than `misaligned_blocks` of its blocks are off by more than `max_offset_px` raw px.
+# Misaligned samples stay in the main analysis; a sensitivity run leaves them out.
+max_offset_px: 5
+misaligned_blocks: 0.2
