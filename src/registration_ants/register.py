@@ -36,6 +36,37 @@ def _guide_union_image(guide_regions, ref_img, side, sigma_vox=2.0):
                             direction=ref_img.direction)
 
 
+def _volume_ratio_init(atlas_annotation, mask, sample_silhouette, outprefix):
+    """Write the similarity transform affine_volume_init starts the Affine
+    from (fixed=atlas -> moving=sample, ANTs' convention) and return its path.
+    Atlas brain = every labelled voxel not excluded by `mask`; sample brain =
+    the pre-alignment silhouette."""
+    import tempfile
+    from scipy.ndimage import center_of_mass
+
+    atlas_brain = atlas_annotation.numpy() > 0
+    if mask is not None:
+        atlas_brain &= mask.numpy() > 0
+    sample_brain = sample_silhouette.numpy() > 0
+
+    def centroid(arr, img):
+        idx = np.array(center_of_mass(arr.astype("float32")))
+        return np.array(img.origin) + np.array(img.direction) @ (idx * np.array(img.spacing))
+
+    scale = (sample_brain.sum() * np.prod(sample_silhouette.spacing)
+             / (atlas_brain.sum() * np.prod(atlas_annotation.spacing))) ** (1 / 3)
+    c_atlas, c_sample = centroid(atlas_brain, atlas_annotation), centroid(sample_brain, sample_silhouette)
+    tx = ants.create_ants_transform(transform_type="AffineTransform", dimension=3,
+                                    matrix=np.eye(3) * scale, center=c_atlas.tolist(),
+                                    translation=(c_sample - c_atlas).tolist())
+    path = f"{outprefix}volume_init.mat" if outprefix else tempfile.mktemp(suffix="_volume_init.mat")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    ants.write_transform(tx, path)
+    print(f"Affine start: volume-ratio similarity, scale {scale:.3f}, "
+          f"centroid shift {np.round(c_sample - c_atlas, 1).tolist()} um -> {path}", flush=True)
+    return path
+
+
 def _smoothed_outline(img, sigma_vox=2.0):
     """Gaussian-smoothed copy of one binary guide-region image, same grid --
     what the SyN stage's multivariate_extras term is fed instead of the raw
@@ -105,7 +136,8 @@ def _repair_invtransforms_for_initial(reg, initial_inverse, outprefix):
 def register_to_atlas(sample_img, atlas_template, atlas_annotation, atlas_structures=None,
                        type_of_transform="SyNRA", outprefix="", verbose=True, mask=None, moving_mask=None,
                        guide_regions=None, syn_sampling=4, reg_iterations=(100, 70, 50),
-                       prealign_moving_mask=None, initial_transform=None, initial_inverse=None):
+                       prealign_moving_mask=None, initial_transform=None, initial_inverse=None,
+                       affine_brain_silhouette=False, affine_volume_init=False):
     """Register a preprocessed, isotropic sample image to an already-loaded
     atlas template/annotation (from either get_allen_atlas or
     atlas_utils.load_custom_atlas — this function doesn't care which).
@@ -237,6 +269,23 @@ def register_to_atlas(sample_img, atlas_template, atlas_annotation, atlas_struct
         # sample is exactly the work the Affine should be doing.
         prealign_mm = prealign_moving_mask if prealign_moving_mask is not None else moving_mask
         affine_init = initial_transform
+        if affine_init is None and affine_volume_init:
+            # Deterministic similarity start instead of the Translation pass:
+            # isotropic scale = cube root of the sample/atlas brain-volume
+            # ratio, about the atlas brain centroid, moved onto the sample
+            # brain centroid. Why: the Translation pass samples randomly, and
+            # from its scale-1 pose the shape-driven Affine can find no
+            # gradient when the sample is much smaller than the atlas.
+            # Measured on TSC_FW7 (2026-12-10, identical captured inputs):
+            # from the Translation start the Affine stayed at scale ~1.00 in
+            # 4 of 6 runs (the archived FW7 result is one of them); from this
+            # start, 6/6 runs converged to the same answer (0.63/0.66/0.70).
+            # TSC_FF8, which never failed, converges to the same answer as
+            # before (3/3 runs).
+            if prealign_mm is None:
+                raise ValueError("affine_volume_init needs the sample silhouette: "
+                                 "enable mask.auto_brain_mask.")
+            affine_init = _volume_ratio_init(atlas_annotation, mask, prealign_mm, outprefix)
         if affine_init is None and (mask is not None or prealign_mm is not None):
             affine_init = ants.registration(
                 fixed=atlas_template, moving=sample_img, type_of_transform="Translation",
@@ -260,6 +309,29 @@ def register_to_atlas(sample_img, atlas_template, atlas_annotation, atlas_struct
         # term it already had. What changes is only what SyN starts from.
         atlas_shape = _guide_union_image(guide_regions, atlas_template, side=0)
         sample_shape = _guide_union_image(guide_regions, sample_img, side=1)
+        if affine_brain_silhouette:
+            # Add the WHOLE-brain silhouette to the shape signal (atlas: every
+            # labelled voxel not excluded by `mask`; sample: the pre-alignment
+            # silhouette), Gaussian-smoothed like the guide union. The guide
+            # union alone barely penalizes leaving the brain's outer shell
+            # uncovered -- e.g. where sparse guide keyframes interpolate to
+            # less than the real tissue -- so the Affine settles short of the
+            # surface. Measured on TSC_FF8 (2026-12-09, identical captured
+            # inputs): uncovered planes at start/end 32/38 -> 11/4, tissue
+            # covered 77% -> 88%, atlas on background 2.9% -> 4.0%.
+            if prealign_moving_mask is None:
+                raise ValueError("affine_brain_silhouette needs the sample silhouette: "
+                                 "enable mask.auto_brain_mask.")
+            atlas_brain = atlas_annotation.numpy() > 0
+            if mask is not None:
+                atlas_brain &= mask.numpy() > 0
+            sample_brain = prealign_moving_mask.numpy() > 0
+            atlas_shape = atlas_shape.new_image_like(
+                atlas_shape.numpy() + gaussian_filter(atlas_brain.astype("float32"), 2.0))
+            sample_shape = sample_shape.new_image_like(
+                sample_shape.numpy() + gaussian_filter(sample_brain.astype("float32"), 2.0))
+            print(f"Affine shape signal: guide union + whole-brain silhouette (atlas {int(atlas_brain.sum())} "
+                  f"voxels, sample {int(sample_brain.sum())} voxels)", flush=True)
         reg_affine = ants.registration(
             fixed=atlas_shape, moving=sample_shape, type_of_transform="Affine",
             initial_transform=affine_init, aff_metric="meansquares", verbose=verbose,

@@ -115,6 +115,10 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
     # keep pointing at where the flap used to be.
     regions = _reposition_volume(regions, reposition_plan, reposition_fragments,
                                  "labels", "the guide regions mask")
+    # Labels painted on the raw grid, before the regrid: a tiny label (a few
+    # hundred raw voxels) can vanish at 20 um, and ignore_labels naming it is
+    # still not stale -- it is in the file, just too small to survive.
+    painted_raw = {int(v) for v in np.unique(np.rint(regions.numpy()).astype(np.int32)) if v != 0}
     if regions.shape != sample_ref.shape:
         regions = ants.resample_image_to_target(regions, sample_ref, interp_type="genericLabel")
     regions_arr = np.rint(regions.numpy()).astype(np.int32)
@@ -202,7 +206,7 @@ def _build_guide_regions_from_labels(guide_cfg, sample_ref, atlas_annotation, at
             "covers them.")
     if ignored & painted:
         logger.info("Guide regions: ignoring painted label(s) %s by config", sorted(ignored & painted))
-    stale = ignored - painted
+    stale = ignored - painted_raw
     if stale:
         raise ValueError(f"mask.guide_regions.ignore_labels lists label(s) {sorted(stale)} that are not "
                          "painted in regions_mask -- stale config, or the wrong mask file.")
@@ -775,6 +779,8 @@ def run_pipeline(config_path):
         syn_sampling=reg_cfg["syn_sampling"], reg_iterations=reg_cfg["reg_iterations"],
         prealign_moving_mask=prealign_moving_mask,
         initial_transform=initial_transform, initial_inverse=initial_inverse,
+        affine_brain_silhouette=bool(reg_cfg.get("affine_brain_silhouette", False)),
+        affine_volume_init=bool(reg_cfg.get("affine_volume_init", False)),
     )
 
     logger.info("Registration complete: fwdtransforms=%s, invtransforms=%s",
