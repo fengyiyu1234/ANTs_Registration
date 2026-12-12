@@ -22,12 +22,13 @@ yaml the pipeline snapshotted there, transforms/, and <name>_fine_<N>um.nii.gz.
 --centroids-dir overrides cells.cell_centroids_dir from that config.
 
 Unchanged volumes (fine/cropped/labels_in_sample/in_atlas/brain_mask) are
-symlinked into the new directory rather than copied, so the output is a
+symlinked (hard-linked if the share refuses symlinks) rather than copied, so the output is a
 drop-in sample dir for the stats/napari tooling that globs for them without
 duplicating several hundred MB.
 """
 import argparse
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -49,6 +50,22 @@ logger = logging.getLogger("reassign_cells")
 # through so <new_output_dir> works wherever <source_run_dir> did.
 _LINKED_SUFFIXES = ("_fine_20um.nii.gz", "_fine_20um_cropped.nii.gz",
                     "_labels_in_sample.nii.gz", "_in_atlas.nii.gz", "_brain_mask.nii.gz")
+
+
+def _link(target, link):
+    """Symlink, or hard-link where symlinks are refused (the X: share from
+    Windows). A directory is then recreated with each of its files hard-linked."""
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+        return
+    except OSError:
+        pass
+    if target.is_dir():
+        link.mkdir()
+        for child in sorted(target.iterdir()):
+            _link(child, link / child.name)
+    else:
+        os.link(target, link)
 
 
 def _find_config(run_dir):
@@ -156,6 +173,9 @@ def reassign(src, out, centroids_dir=None, config_path=None):
         centroids_dir, out, tuple(config["cells"]["voxel_size_um"]),
         sample_fine, reg, atlas_structures=atlas_structures, prefix=config["cells"]["prefix"],
         reposition_plan=reposition_plan, reposition_fragments=reposition_fragments,
+        # Same as pipeline [6/6]: cells are in the stitching-frame channel, the registered
+        # image in the soma channel's frame. Missing before 2026-12-11.
+        offset_px=config["cells"].get("offset_px"),
     )
     logger.info("Cell regions assigned for %d class(es): %s", len(classes), classes)
 
@@ -164,10 +184,10 @@ def reassign(src, out, centroids_dir=None, config_path=None):
         target = src / f"{name}{suffix}"
         link = out / f"{name}{suffix}"
         if target.exists() and not link.exists():
-            link.symlink_to(target)
+            _link(target, link)
     link = out / "transforms"
     if not link.exists():
-        link.symlink_to(src / "transforms")
+        _link(src / "transforms", link)
     logger.info("Linked unchanged volumes + transforms from %s", src)
     logger.info("Done: %s", out)
     return classes

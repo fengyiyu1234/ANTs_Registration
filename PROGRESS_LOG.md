@@ -3424,6 +3424,10 @@ FW2 run2 用户在 viewer 里看过，认可。至此排队的样本全部跑完
   FF6 2671000、FW6 2671001、FW8 2671002、FW11 2671003。
 - 注意：这 4 个 mask 画于 12-02 ～ 12-07，早于 12-10 的 mask 检查标准，没有用 `mask_qc.py` 检查过。
 - 跑完后：`sbatch stats/tsc_ctx/extract.slurm`（缓存自动失效）+ `run_stats`。
+- **更正**：上面 4 个 HPC 作业都没有真正运行（`run_pipeline.sh` 在 Linux 上没有执行权限，14:03 报 Permission denied，
+  但脚本退出码是 0）。14:39 起这 4 个改为在 Windows 本机按顺序跑（`configs/TSC_<S>_guided.yaml` 已加两个开关，
+  FF6 14:42 开始，日志 `queue_1210.log` / `queue_1211_console.log`）。`configs/guided_hpc/` 和
+  `local_scripts/register_guided.slurm` 留着没用；以后在 HPC 上跑要改成 `bash run_pipeline.sh ...`。
 
 ### 2026-12-11（续）FF6、FW6、FW8、FW11 的 mask 补做检查（`mask_qc.py` + 密集 mask 逐层 + 细胞）
 
@@ -3443,3 +3447,41 @@ label↔脑区、255（只有 FW11 z 202–267）、编辑器（只开着 FF11 �
 - 4 个作业 20 秒内结束，日志都是 `./run_pipeline.sh: Permission denied`（文件权限 `-rw-rw----`，没有执行位），
   但 `register_guided.slurm` 仍打印 `exit 0`，Slurm 记为 COMPLETED。`TSC_<S>/` 下只有 `DeMBA_P5_archive_run1`，没有新输出。
 - 用户要重画 FW8 的 mask：**FW8 先不要重新提交**，等新 mask 导出并过 `mask_qc.py` 后再跑。不再用 HPC 重跑：FF6、FW6、FW11（以及新 mask 的 FW8）由用户在 PC 本地跑。
+
+### 2026-12-11（续）FF6 → FW6 → FW11 → FW8 改在 PC 本地排队重跑
+
+- 本地 `configs/TSC_{FF6,FW6,FW11,FW8}_guided.yaml` 加上 `affine_brain_silhouette` + `affine_volume_init`（和 guided_hpc 版相同，guide mask 不变）。
+- 队列脚本（scratchpad 里的 `queue_1211.sh`）：依次跑 FF6、FW6、FW11；然后等 FW8 的新 mask（`TSC_FW8_guide.nii.gz` 和 `regions.json` 都比 12-11 00:00 新，并且 5 分钟内没有再改），
+  跑 `mask_qc.py`（报告写到 `TSC_FW8/mask_qc_1211.txt`），0 FAIL 才配准 FW8，否则不跑。开始/结束时间写在 `queue_1210.log`。
+- 坑：X: 共享盘拒绝创建 `TSC_FF6/DeMBA_P5/run.log` 这一个路径（新建空目录也一样，换文件名或换样本都正常，疑似服务器上的残留项），
+  所以 FF6 的日志写在 `run_local.log`。如果遇到同样的问题，脚本会自动改用这个文件名。FF6 14:42 开始。
+- FW8 新 mask 12-11 14:43 导出，`mask_qc.py` 0 FAIL / 2 WARN（开头 21→67 隔 46 层；背侧末端 460→484 隔 24 层）。用户决定 WARN 不改，直接跑；队列在 FW11 之后自动配准 FW8。
+
+### 2026-12-11（续）检测端改为 nucleus_first 后所有样本重跑；交接计划
+
+- brain_detector 新对齐模式（核通道优先、位移随深度变化）+ Stage 4 以核为整体匹配，所有样本从 Stage 2.5 重跑
+  （顺序：新批次 TSC → 旧批次 TSC → EGFR；FF8 先试，质量检查通过后才跑其他样本）。tile 位置冻结，配准不用重跑，
+  但每个样本跑完后要用 `scripts/reassign_cells.py` 重新给细胞归区。**完整的交接步骤写在 brain_detector 的 PROGRESS_LOG
+  （2026-12-11 交接一节）。**
+- `scripts/reassign_cells.py` 修 bug：没有传 `cells.offset_px`（主流程第 6 步会传）。之前的 cell_registration 都由主流程写，不受影响。
+- FF6 run2（16:01 完成）里有少量 cortex 没被覆盖，用户 16:2x 补画 mask 后重新导出。另一个队列（scratchpad 里的 `queue_ff6_run3.sh`）：
+  等新的 mask 导出完 → `mask_qc.py`（0 FAIL 才继续）→ 等 FW6/FW11/FW8 队列结束 → 当前结果改名为 `DeMBA_P5_archive_run2` → 跑 run3 → 打开 viewer。
+- FF6：编辑器配置（`paint_mask.TSC_FF6.yaml`，11-23 的旧配置）导出到 F:/Fengyi/registration_mask/TSC_FF6/，配准读的是 X:/Fengyi/registration/TSC_FF6/。
+  已把 18:25 导出的新文件复制到 X:（11-23 的旧文件移到 `archive_1123/`）。`mask_qc` 0 FAIL / 2 WARN（开头 17→59；L3 490→494 缩到 47%），排在 FW8 后面跑 run3。
+  只有 FF6 的编辑器导出到 F:；改成 X: 的修改被用户中断，配置没改。
+- FW11 配准不准，用户 18:4x 重画 mask。另一个队列（scratchpad 里的 `queue_fw11_run2.sh`）：等新 mask 导出 → `mask_qc` → 等 FW8、FF6 结束
+  → 当前结果改名为 `DeMBA_P5_archive_run2` → 跑 run2 → 打开 viewer。
+
+### 2026-12-11（续）nucleus_first 新检测的细胞重新归区：16 / 16 完成
+
+- 用 `scripts/reassign_cells.py --jobs configs/reassign_local.yaml`（gitignore，16 个样本）沿用 `DeMBA_P5` 的 transform，
+  输出到 `<样本>/DeMBA_P5_nucleus_first/`，原 `DeMBA_P5` 不动。日志 `X:/Fengyi/registration_ants/reassign_1211.log`。
+- X: 盘从 Windows 建不了符号链接（WinError 1）；`reassign_cells.py` 加了后备：改用硬链接（transforms 目录逐文件硬链接）。
+- 完成：FF8、FF9、FF11、FF19、FW2、FW6、FW7、FW8、TSC8、10、11、12q、12t、18。每类细胞逐行和 centroid csv 核对一致；
+  细胞总数变化 −0.47% ~ 0（FW8 为 0：19:45 主流程归区时已经用了新检测），无脑区标签的比例变化 ≤ 0.15 个百分点。
+- FF6（run3）、FW11（run2）：后台脚本等 `queue_1210.log` 出现本轮的 done 后自动归区，日志 `reassign_1211_TSC_<S>.log`。
+  22:06 两个都完成并逐行核对一致：FF6 242,644 个细胞（无标签 2.88%，run2 + 旧检测 3.13%），FW11 93,425 个（无标签 2.19%）。
+- 下一步：16 个都完成后，`stats/configs/tsc_ctx.yaml` 的 `run_subdir` 改为 `DeMBA_P5_nucleus_first`，换新的 output_dir，重跑 extract 和 run_stats。
+- 12-11 本地重跑全部完成：FW6 17:22、FW8 19:46（新 mask）、FF6 run3 21:02（新 mask，日志 `run_local.log`）、FW11 run2 22:03（18:48 的新 mask，`mask_qc` 0 FAIL / 4 WARN）。
+  FF6、FW11 上一次的结果都在 `DeMBA_P5_archive_run2`。FF6 run3 和 FW11 run2 还没有看图、也没有和上一次比较覆盖率。
+- 远程桌面断开（`query user` 显示 Disc）时新开 napari 会报 OpenGL `GLError` 退出；重新连接后再打开。
