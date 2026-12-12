@@ -3485,3 +3485,32 @@ label↔脑区、255（只有 FW11 z 202–267）、编辑器（只开着 FF11 �
 - 12-11 本地重跑全部完成：FW6 17:22、FW8 19:46（新 mask）、FF6 run3 21:02（新 mask，日志 `run_local.log`）、FW11 run2 22:03（18:48 的新 mask，`mask_qc` 0 FAIL / 4 WARN）。
   FF6、FW11 上一次的结果都在 `DeMBA_P5_archive_run2`。FF6 run3 和 FW11 run2 还没有看图、也没有和上一次比较覆盖率。
 - 远程桌面断开（`query user` 显示 Disc）时新开 napari 会报 OpenGL `GLError` 退出；重新连接后再打开。
+
+### 2026-12-12 归区独立核对 + TSC FF vs FW 统计重跑（`X:/Fengyi/stats/1212_01_tsc_ctx/`）
+
+- **归区核对（16 / 16 通过，不需要重新转化）**：每个样本随机抽 20,000 个细胞，用当前 `DeMBA_P5/transforms` 重算，图谱坐标最大偏差 1e-13 体素以内，
+  脑区 ID 100% 一致；`DeMBA_P5_nucleus_first` 里的 transform 和体积与 `DeMBA_P5` 是同一个文件（硬链接）；细胞与当前 centroid csv 逐行一致；
+  时间顺序 guide mask < transform < 归区、检测 < 归区。FF6、FW8、FW11 的主流程归区与重新归区的 csv 逐字节相同。
+  `cells.offset_px` 由两份 XML 的 tile 位置差算出，nucleus_first 重跑时 tile 位置冻结，所以仍然有效。
+- 统计：`stats/configs/tsc_ctx.yaml` 的 `run_subdir` 改为 `DeMBA_P5_nucleus_first`，代码没改，本机 4 路并行提取。旧结果 `1211_01_tsc_ctx` 保留。
+- 通道错位：所有样本 Sox9–Olig2、soma–Sox9 偏移 > 5 px 的块都是 0%，不再有样本需要剔除（没有 aligned_only 分析）。
+
+cortical plate，FF 相对 FW：
+
+| 指标 | 绝对数量 | 百分比 |
+|---|---|---|
+| Astro（Sox9+ Olig2−），5:5 | 27,289 → 48,978，1.81 倍，p_adj **0.007** | 22.9% → 27.3%，p_adj 0.31 |
+| Oligo | 1.58 倍，p_adj 0.17 | 1.07% → 1.11%，p_adj 0.84 |
+| Progenitor（Sox9+ Olig2+） | 1.29 倍，p_adj 0.21 | 10.8% → 9.2%，p_adj 0.31 |
+| Glia，双阴 | 1.37 倍，p_adj 0.17 | 6.7% → 6.1%，p_adj 0.31 |
+| Non-glia，双阴 | 1.47 倍，p_adj 0.16 | 58.5% → 56.3%，p_adj 0.64 |
+| 全部核：仅 Sox9 | 1.91 倍，p_adj **0.010** | — |
+| 全部核：共表达 | 1.05 倍，p_adj 0.81 | 占 Sox9+ 39.2% → 26.6%，p 0.028，p_adj 0.057 |
+| Sox9+ 细胞，3ch 8:8 | 1.29 倍，p_adj 0.19 | 31.0% → 32.1%，p_adj 0.91 |
+
+- 数量的两项显著结果在留一样本后仍 p < 0.02（置换检验 p 0.008）。共表达占比留一后最大 p 0.09，扣除随机配对后 OR 不变（0.54，p 0.032）。
+- **数量差异和体积分不开**：新批次 cortical plate 体积 FF 24.6 vs FW 15.2 mm³（p 0.014），astro 密度只差 1.09 倍（p 0.43）；
+  旧批次体积方向相反（组×批次 p 0.012）。4 个样本统一仿射设置重跑后，这个差异没有消失。
+- Sox9 随机共定位率两组仍不同（新批次 FF 19.4% vs FW 15.4%，p 0.005），astro 占比扣除后 OR 1.25 → 1.07。
+- 次要里唯一过校正的占比：3ch 分颜色 Sox9− glia RFP，2.74% → 2.14%，p_adj 0.031（和上次一样）。
+- 待办：FF6 run3、FW11 run2 的配准还没有人看图确认；体积差异请用户核对样本记录。EGFR / WT 没有动。
