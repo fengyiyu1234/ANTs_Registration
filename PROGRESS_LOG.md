@@ -3515,3 +3515,74 @@ cortical plate，FF 相对 FW：
 - 次要里唯一过校正的占比：3ch 分颜色 Sox9− glia RFP，2.74% → 2.14%，p_adj 0.031（和上次一样）。
 - FF6 run3、FW11 run2 的配准用户 12-12 看图确认，暂时可以，统计结果沿用。
 - 待办：体积差异请用户核对样本记录。EGFR / WT 没有动。
+
+### 2026-12-12 TSC 数据统一搬到 `X:/Fengyi/TSC/`，mask / 配准 config 路径更新
+
+| 旧位置 | 新位置 |
+|---|---|
+| `X:/Fengyi/TSC/<样本>/` | `X:/Fengyi/TSC/imgs/<样本>/` |
+| `X:/Fengyi/registration/` | `X:/Fengyi/TSC/registration_mask/`（含 `registration_raw/`） |
+| `X:/Fengyi/registration_ants/` | `X:/Fengyi/TSC/registration_results/` |
+| `X:/Fengyi/stats/` | `X:/Fengyi/TSC/stats/` |
+
+- soma 拼接图仍在 `X:/Fengyi/stitched_imgs/soma/`。本日志更早的条目保留当时的旧路径。
+- 已改：`configs/*_guided.yaml`、`configs/guided_hpc/`、`configs/batch*/`、`configs/reassign_local.yaml`、`local_scripts/`，
+  以及 toolkit 的 `paint_mask.TSC*.yaml`、`single_sample.*.yaml`。FF6 的 mask 输出也从 F: 改到 X:（两边文件逐字节相同）。
+- `configs/batch*/` 的 output_dir 指向 `registration_raw`（不带 guide 的结果所在处），guided 的指向 `registration_results`。
+- 结果目录里的 yaml 快照没改，仍是旧路径；`reassign_local.yaml` 因此给每个 job 指定了 `config:`。
+- 未改：`stats/configs/`、brain_detector 的 config。WT 的 ET1 / ERH 细胞目录和 EGFR detector config 的旧路径也已失效（EGFR 另外整理过）。
+
+### 2026-12-12（续）Isocortex 下一层 17 个区 + 分颜色单独成册
+
+- 新增 `stats/tsc_ctx/drilldown.py`（配置 `stats/configs/tsc_isocortex.example.yaml`）和 `stats/tsc_ctx/by_color.py`；
+  `common.registration_config` 支持可选的 `path_map`（run 目录里的 yaml 仍写着搬家前的检测结果路径）。自测全过，未提交 git。
+- **Isocortex 17 个区**（`X:/Fengyi/TSC/stats/1212_02_tsc_isocortex/`，新批次 5:5，颜色合并）：只检验数量在 Isocortex 整体过校正的类
+  （只有 astro），BH m = 17。规则是看过 Isocortex 结果之后定的，算探索。每个样本的细胞数和体积与 1212_01 的缓存核对一致。
+  - 数量：**没有一个区过校正**（11 / 17 原始 p < 0.05，最小 p_adj 0.0595）；15 / 17 个区 FF 更多，AUD 0.73 倍、TEa 0.98 倍除外。
+  - 密度、占比：也没有过校正的。17 个区体积 FF 都大（1.41–2.02 倍）。AUD、TEa 的密度和占比偏低（原始 p 0.02–0.04）。
+- **分颜色**（`X:/Fengyi/TSC/stats/1212_03_tsc_by_color/`）：检验就是 1212_01 里的 split 行，没有重算；补了亚区的表、密度图和总览图。
+  - 4ch cortical plate 数量：astro 三种颜色都过校正（GFP 1.95 倍 p_adj 0.029，RFP 1.75 倍 0.037，GFP+RFP 1.73 倍 0.031）；占比和密度没有。
+  - 亚区（m = 45）没有一项过校正。3ch 仍只有 Sox9− glia RFP（占比 p_adj 0.031，密度 0.017）。
+
+### 2026-12-12（续）四通道统计汇报 PPT
+
+- `X:/Fengyi/TSC/stats/1212_04_tsc_report/TSC_FF_vs_FW_4ch_report.pptx`（英文，16 页 + 4 页附录），图在 `figures/`（PNG + PDF），脚本在 `code/`。
+  只读 1212_01 / 1212_02 的结果表，没有重算检验。
+- 图谱热图：颜色 = log2(FF/FW)，统一 ±1.5；粗黑实线 + `*` = p_adj < 0.05，虚线 = 只有校正前 p < 0.05。
+
+### 2026-12-12（续）样本空间局部密度图（`stats/tsc_ctx/density_map.py`），FF9、FW8 试跑
+
+- 用户的思路：不以脑区为锚点，在**真实图像**上取单位体积算细胞密度，找高密度处，再用变形到原图的图谱标签（`labels_in_sample`）判断脑区。
+  用户明确：单位体积不在图谱空间取。
+- 做法：20 µm 网格上细胞计数 → 3D 高斯（σ 100 µm，另有 50 / 200）÷ 同样平滑的组织 mask；热点 = 该样本 cortical plate 最密的 5%。
+  另一张图是密度 ÷ 所在脑区平均密度。随机对照：细胞在各自脑区内随机重放 40 次。
+- 组织 mask = brain mask 再按图像亮度（log Otsu）去掉黑背景、脑室、裂口和整条阴影（plate 的 1.4–1.6%）；不去的话脑表面密度偏低。
+- 自测 `python -m stats.tsc_ctx.test_density_map` 全过（含误报率约 5%）。结果 `X:/Fengyi/TSC/stats/1212_05_density_map/`，未提交 git。
+- 试跑：全部细胞的热点 FF9 在 RSP / MO / VIS / SS，FW8 在 RHP / SS / VIS / RSP；astro 两个样本都是 MO 最多、ACA 第二或第三。
+  两个样本都是背侧密、腹侧疏。2 个样本不能说明组间差异。
+- **待查：Isocortex 里 MADM 细胞的 Sox9 阳性率有前后梯度**（10 个样本都有，渐变，不在 tile 边界）：
+  FW8、FW11、FF8、FF9、FF11、FF19 前端 57–72%、后部降到 20–40%；FW2、FW6、FW7、FF6 前端 35–48%、中部约 20%、后端又升高。
+  FF 有 4/5、FW 有 2/5 属于前一种。FF9 的 Sox9 核总密度前后基本不变。原因未定（真实分布 / 染色），会影响 astro 的组间比较。
+- 未改：`stats/configs/tsc_ctx.yaml` 仍是搬家前的路径，重跑 1212_01 前要更新。
+
+### 2026-12-12（续）局部密度图 10 个样本 + FF vs FW；发现 soma 检测的 tile 边缘问题
+
+- **问题（影响所有用 YOLO 检测 soma 的样本，EGFR 用同样的 patch 设置，也应受影响，未逐个核对）**：
+  `brain_detector/src/core/worker.py` 的滑窗 `range(0, W_pad, 384)` 在 2048 px 的 tile 上多切了一个从 1920 开始的 patch，只有 128 px 宽（右侧、下侧各一条）。
+  这一条已被 1536 开始的 patch 完整覆盖，是多余的。窄 patch 上检出特别多：FW11、FW8、FF8、FF9 各抽 6 个 tile，边缘 / 内部密度 2.6–8.5 倍，
+  边缘保留框的 80–96% 来自窄 patch；只用正常 patch 的候选框重做 NMS 后为 1.2–1.45 倍。为什么窄 patch 检出多没有查（也没看原图判断是误检还是别处漏检）。
+  - 最终细胞：tile 重叠带密度是单 tile 区的 1.14–1.78 倍（FW 平均 1.42，FF 1.22；FW11 最高）；无核标记 glia 2.2–5.3 倍。不是跨 tile 重复计数。
+  - **没有改检测代码**。候选框都存着（`1_2d_raw/*_candidates.csv`，有 patch_x / patch_y），去掉窄 patch 的框重做 NMS 即可，不用重跑 GPU 推理，但 Stage 2.25 之后都要重跑。
+- 统计端的临时办法：`density_map.py` 新选项 `tile_edges: strip / overlap`，细胞和组织一起剔除（保留 plate 的 83–85% / 65–68%）。
+- **对 1212_01 的影响**（cortical plate，剔除条带后按密度 × 完整体积估算数量）：astro 数量 1.81 → 1.89 倍（p 都是 0.001），密度 1.09 → 1.14、占比 1.18 → 1.16，仍不显著。
+  无核标记 glia 占比 6–7% → 约 4%。1212_01–04 里的绝对数量和这一类的占比都偏高，没有重算。3 通道旧批次没有查。
+- 新脚本 `density_groups.py`、`density_depth.py`、`test_density_groups.py`，自测全过，未提交 git。
+  结果：`1212_06_density_map_tile_strip/`（**用这个**）、`1212_06_density_map_tile_overlap/groups/`（核对）；`1212_05_density_map/` 没有剔除，作废，只留作对比。
+- 热点（σ 100，剔除条带）：全部细胞 VIS、RSP 10 / 10 个脑，PTLp 8 / 10；astro RSP 9 / 10，ACA 8 / 10。
+- FF vs FW：
+  - RHP 的密集处 FF 较疏：p90 0.79 倍，p_adj 0.025（overlap 版 0.015），相对值 0.81 倍，p_adj 0.031；热点偏多的脑 FW 5 / 5、FF 2 / 5。
+    σ 50 的 strip 版略过线（0.058）。加脑体积作协变量后 p 0.034。其余脑区没有过校正的（ORB 0.72 倍，p_adj 0.095）。
+  - Isocortex 分层（相对密度 p90）：L6 0.91 倍、L2/3 1.18 倍、L4 1.28 倍，p_adj 0.030 / 0.030 / 0.044；σ 200 时不过线（层比这个 σ 薄）。绝对值不过线。
+    换成到组织表面的相对深度后方向一致；主要来自 non-glia，astro 没有。加脑体积后 L2/3 : L6 的 p 0.017。深度和细胞类型是看到结果后加做的，没有校正。
+  - 全部脑区一起的位置格局检验 p 0.056（不剔除时 0.016）；astro 按脑区和按层都没有过校正的。
+- 待办：用户决定是否修检测端；Sox9 前后梯度的原因；`stats/configs/tsc_ctx.yaml` 的旧路径。

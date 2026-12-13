@@ -60,7 +60,13 @@ def registration_config(cfg, sample):
     if len(found) != 1:
         raise FileNotFoundError(f"{sample}: expected one yaml in {run_dir(cfg, sample)}, got {found}")
     with open(found[0], encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        reg_cfg = yaml.safe_load(f)
+    # Optional: the data moved after the registration saved this yaml.
+    for before, after in (cfg.get("path_map") or {}).items():
+        d = reg_cfg["cells"]["cell_centroids_dir"]
+        if d.startswith(before) and not d.startswith(after):
+            reg_cfg["cells"]["cell_centroids_dir"] = after + d[len(before):]
+    return reg_cfg
 
 
 class Regions:

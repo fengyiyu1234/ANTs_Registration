@@ -1,0 +1,31 @@
+# The 17 areas of Isocortex, one level below the main analysis (stats/tsc_ctx/drilldown.py).
+#   cp stats/configs/tsc_isocortex.example.yaml stats/configs/tsc_isocortex.yaml
+
+registration_root: X:/Fengyi/TSC/registration_results
+run_subdir: DeMBA_P5_nucleus_first
+ontology_json: Y:/Fengyi/Registration_ants/atlas/DeMBA/CCF_v3_ontology.json
+parent_output: X:/Fengyi/TSC/stats/1212_01_tsc_ctx      # finished run_stats output; decides which classes are tested
+output_dir: X:/Fengyi/TSC/stats/1212_02_tsc_isocortex
+
+# The yaml saved in each run folder still names the pre-2026-12-12 location of the detection results.
+path_map: {"X:/Fengyi/TSC/": "X:/Fengyi/TSC/imgs/"}
+
+groups: {control: FW, case: FF}
+samples:
+  TSC_FW2:  {group: FW, batch: new}
+  TSC_FW6:  {group: FW, batch: new}
+  TSC_FW7:  {group: FW, batch: new}
+  TSC_FW8:  {group: FW, batch: new}
+  TSC_FW11: {group: FW, batch: new}
+  TSC_FF6:  {group: FF, batch: new}
+  TSC_FF8:  {group: FF, batch: new}
+  TSC_FF9:  {group: FF, batch: new}
+  TSC_FF11: {group: FF, batch: new}
+  TSC_FF19: {group: FF, batch: new}
+
+regions:
+  primary: {Isocortex: 315}
+  sub: {FRP: 184, MO: 500, SS: 453, GU: 1057, VISC: 677, AUD: 247, VIS: 669, ACA: 31, PL: 972,
+        ILA: 44, ORB: 714, AI: 95, RSP: 254, PTLp: 22, TEa: 541, PERI: 922, ECT: 895}
+exclude_ids: [507, 151, 1016]
+alpha: 0.05

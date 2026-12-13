@@ -1,0 +1,37 @@
+# Local cell density in sample space (stats/tsc_ctx/density_map.py). See stats/README.md.
+#   cp stats/configs/density_map.example.yaml stats/configs/density_map.yaml
+
+registration_root: X:/Fengyi/TSC/registration_results
+run_subdir: DeMBA_P5_nucleus_first
+ontology_json: Y:/Fengyi/Registration_ants/atlas/DeMBA/CCF_v3_ontology.json
+output_dir: X:/Fengyi/TSC/stats/1212_05_density_map
+
+# The yaml saved in each run folder still names the pre-2026-12-12 location of the detection results.
+path_map: {"X:/Fengyi/TSC/": "X:/Fengyi/TSC/imgs/"}
+
+groups: {control: FW, case: FF}
+samples:
+  TSC_FW2:  {group: FW, batch: new}
+  TSC_FW6:  {group: FW, batch: new}
+  TSC_FW7:  {group: FW, batch: new}
+  TSC_FW8:  {group: FW, batch: new}
+  TSC_FW11: {group: FW, batch: new}
+  TSC_FF6:  {group: FF, batch: new}
+  TSC_FF8:  {group: FF, batch: new}
+  TSC_FF9:  {group: FF, batch: new}
+  TSC_FF11: {group: FF, batch: new}
+  TSC_FF19: {group: FF, batch: new}
+
+# Where hotspots are looked for (the density map itself covers all tissue).
+regions:
+  primary: {CTXpl: 695}
+  sub: {Isocortex: 315, OLF: 698, HPF: 1089}
+exclude_ids: [507, 151, 1016]
+
+classes: [all, astro]          # "all" = every MADM cell; others are 4-channel types (common.TYPES_4CH)
+sigma_um: [100, 50, 200]       # Gaussian unit volume in the real image; the first one is the main analysis
+hotspot_top: 0.05              # hotspot = densest 5% of the cortical plate of that sample
+hotspot_min_mm3: 0.01          # smaller connected pieces are dropped
+tile_edges: strip              # keep | strip | overlap: leave out the last 128 px of every tile (faulty soma detections), or all tile overlaps
+null_runs: 40                  # random placements of the cells inside their own area
+# volume_from: <output_dir of another run>   # density_groups: plate volumes for the scaled sigma, if this run has no per-sample output

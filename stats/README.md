@@ -565,6 +565,50 @@ python -m stats.tsc_ctx.test_tsc_ctx      # 自测
 | `figures/*_effects.png` | 效应量，主分析和三个敏感性版本并排 |
 | `tests.csv`、`per_sample_values.csv`、`qc_per_sample.csv`、`anomalies.csv` | 原始表 |
 
+### 往下一层、分颜色
+
+```bash
+cp stats/configs/tsc_isocortex.example.yaml stats/configs/tsc_isocortex.yaml
+python -m stats.tsc_ctx.drilldown --config stats/configs/tsc_isocortex.yaml      # Isocortex 的 17 个区
+python -m stats.tsc_ctx.by_color --run <run_stats 的 output_dir> --out <新目录>   # 分颜色的表和图
+```
+
+- `drilldown`：只检验数量在上一层（Isocortex 整体）过了校正的类，再在 17 个区内按类做 BH。密度和占比只作参考。
+- `by_color`：只整理 `run_stats` 已有的分颜色结果，不重算；family 不变（cortical plate m = 15 / 9，三个亚区合在一起 m = 45 / 27）。
+
+### 局部密度图：不以脑区为锚点（`density_map.py`）
+
+```bash
+cp stats/configs/density_map.example.yaml stats/configs/density_map.yaml
+python -m stats.tsc_ctx.density_map --config stats/configs/density_map.yaml --sample TSC_FF9   # 约 6 分钟/样本
+python -m stats.tsc_ctx.test_density_map
+```
+
+单位体积（3D 高斯）在**样本的真实图像**上取，图谱不参与密度计算；算完后才用 `labels_in_sample` 给热点命名，
+所以配准误差只会叫错名字，不会造出热点。每个样本一个目录：
+
+| 文件 | 内容 |
+|---|---|
+| `hotspots.csv` | 每个热点的体积、细胞数、密度、脑区 / 层的体积占比、最高点的原图像素坐标。`kind=density` 是绝对密度，`kind=ratio` 是除以所在脑区平均密度 |
+| `areas.csv` | 每个脑区的平均密度、局部密度的分布、有多少体积是热点 |
+| `maps/*.nii.gz` | 密度、比值、热点编号，和 `<样本>_fine_20um.nii.gz` 同一网格 |
+
+热点是每个样本最密的 5%，所以**总会有**；`above_chance` 只排除计数噪声，单个 MADM 克隆也能通过。
+
+`tile_edges: strip` 去掉每个 tile 右侧和下侧最后 128 px（细胞和组织一起去掉）：soma 检测在那里多切了一个窄 patch，检出数是别处的 2–8 倍
+（见 PROGRESS_LOG 2026-12-12）。检测端修好并重跑之前都要开；`overlap` 更严格，去掉全部 tile 重叠带，用来核对。
+
+10 个样本都跑完后做组间汇总：
+
+```bash
+python -m stats.tsc_ctx.density_groups --config stats/configs/density_map.yaml   # groups/：哪些脑区反复是热点，FF vs FW
+python -m stats.tsc_ctx.density_depth --config stats/configs/density_map.yaml    # groups/layer_check/：层的差异换成到组织表面的深度再看
+python -m stats.tsc_ctx.test_density_groups
+```
+
+每个脑在自己的图像里浓缩成每个脑区 / 层几个数，再做 5 vs 5，n = 脑。`p90` = 局部密度的 90 分位，`p90_relative` = 再除以该脑 plate 的平均密度；
+`hotspot_share` 只作描述。sigma 有 50 / 100 / 200 和 `scaled`（按脑体积缩放），只在某一个 sigma 下成立的结果不算。
+
 ### 两个检查怎么读
 
 - **随机共定位**：把 Sox9/Olig2 核平移 40 px（26 µm）再匹配一次，剩下的阳性率就是随机水平。真实的核互不重叠，
