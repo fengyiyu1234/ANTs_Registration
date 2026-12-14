@@ -12,6 +12,18 @@ import numpy as np
 from scipy import stats as sps
 
 
+def fold_change(metric, f, mean_control, mean_case):
+    """-> ratio, lo, hi as reported. Fractions: the two mean proportions divided, so the
+    number matches the percentages shown; no CI (the test runs on the logit scale)."""
+    if metric == "fraction":
+        return mean_case / mean_control if mean_control else np.nan, np.nan, np.nan
+    return 2 ** f["effect"], 2 ** f["ci_lo"], 2 ** f["ci_hi"]
+
+
+def ratio_text(r):
+    return f"{r.ratio:.2f}" + ("" if np.isnan(r.ratio_lo) else f" ({r.ratio_lo:.2f}-{r.ratio_hi:.2f})")
+
+
 def benjamini_hochberg(p):
     """BH-adjusted p; NaN (not testable) stays NaN and is not counted."""
     p = np.asarray(p, dtype=float)

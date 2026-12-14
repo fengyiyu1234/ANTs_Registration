@@ -50,14 +50,15 @@ def run_tests(cfg, values):
         if fit is None:
             raise ValueError(f"test undefined for {row}")
         row.update(fit)
-        row["ratio"] = 2 ** fit["effect"]
-        row["ratio_lo"], row["ratio_hi"] = 2 ** fit["ci_lo"], 2 ** fit["ci_hi"]
+        row["ratio"], row["ratio_lo"], row["ratio_hi"] = models.fold_change(
+            row["metric"], fit, row["mean_control"], row["mean_case"])
         if row["variant"] == "main" and row["metric"] in ("fraction", "density"):
             row["p_perm"] = models.permutation_p(y, g, batch)
             loo = models.leave_one_out(y, g, batch)
             row.update(loo_p_max=loo["loo_p_max"], loo_sign_kept=loo["loo_sign_kept"],
-                       loo_worst_sample=d["sample"].iloc[loo["loo_worst"]],
-                       loo_ratio_min=2 ** loo["loo_effect_min"], loo_ratio_max=2 ** loo["loo_effect_max"])
+                       loo_worst_sample=d["sample"].iloc[loo["loo_worst"]])
+            if row["metric"] != "fraction":
+                row.update(loo_ratio_min=2 ** loo["loo_effect_min"], loo_ratio_max=2 ** loo["loo_effect_max"])
         rows.append(row)
     res = pd.DataFrame(rows)
     res["p_adj"] = np.nan

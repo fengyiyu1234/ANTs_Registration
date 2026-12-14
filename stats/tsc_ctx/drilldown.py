@@ -23,7 +23,7 @@ from stats.tsc_ctx import extract, figures, models, tables
 
 plt, Line2D = figures.plt, figures.Line2D
 METRICS = [("count", "Number of cells", "fold change"), ("density", "Cells per mm3", "fold change"),
-           ("fraction", "% of MADM cells", "odds ratio")]
+           ("fraction", "% of MADM cells", "proportion ratio")]
 
 
 def gated_classes(cfg, parent):
@@ -75,10 +75,11 @@ def run_tests(cfg, values):
         y, raw = d["y"].to_numpy(), d["value"].to_numpy()
         f = models.fit(y, g)
         loo = models.leave_one_out(y, g)
+        ratio, lo, hi = models.fold_change(metric, f, raw[g == 0].mean(), raw[g == 1].mean())
         rows.append(dict(role="tested" if metric == "count" else "reference", metric=metric, cls=cls, region=region,
                          mean_control=raw[g == 0].mean(), sd_control=raw[g == 0].std(ddof=1),
                          mean_case=raw[g == 1].mean(), sd_case=raw[g == 1].std(ddof=1),
-                         ratio=2 ** f["effect"], ratio_lo=2 ** f["ci_lo"], ratio_hi=2 ** f["ci_hi"],
+                         ratio=ratio, ratio_lo=lo, ratio_hi=hi,
                          hedges_g=f["hedges_g"], df=f["df"], p=f["p"], p_perm=models.permutation_p(y, g),
                          loo_p_max=loo["loo_p_max"], loo_worst_sample=d["sample"].iloc[loo["loo_worst"]],
                          min_cells=int(d["n"].min()), min_coverage=d["coverage"].min()))
@@ -157,12 +158,12 @@ def write_report(cfg, res, parent, parent_tests, path):
             d = res[(res.cls == cls) & (res.metric == metric)]
             s = 100 if metric == "fraction" else 1
             out += ["", f"## {C.TYPE_LABELS[cls]}: {title}" + ("" if metric == "count" else " (reference)"), "",
-                    f"| area | {ctl} | {case} | {ratio} (95% CI) | p | p_adj | permutation p | largest leave-one-out p | fewest cells |",
+                    f"| area | {ctl} | {case} | {ratio}{'' if metric == 'fraction' else ' (95% CI)'} | p | p_adj | permutation p | largest leave-one-out p | fewest cells |",
                     "|---|---|---|---|---|---|---|---|---|"]
             for r in d.itertuples():
                 b = "**" if r.significant else ""
                 out.append(f"| {r.region} | {r.mean_control * s:.4g} +/- {r.sd_control * s:.3g} | {r.mean_case * s:.4g} +/- "
-                           f"{r.sd_case * s:.3g} | {r.ratio:.2f} ({r.ratio_lo:.2f}-{r.ratio_hi:.2f}) | {r.p:.3g} | "
+                           f"{r.sd_case * s:.3g} | {models.ratio_text(r)} | {r.p:.3g} | "
                            f"{b}{r.p_adj:.3g}{b} | {r.p_perm:.3g} | {r.loo_p_max:.3g} ({r.loo_worst_sample}) | {r.min_cells} |")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")

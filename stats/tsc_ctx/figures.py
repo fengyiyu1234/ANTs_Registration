@@ -95,7 +95,7 @@ def grid(cfg, values, res, rows, cols, title, ylabel, path, percent, select):
 
 
 def effects(cfg, res, analysis, path):
-    """Odds ratio per region and class: the main result and both sensitivity versions."""
+    """Proportion ratio per region and class: the main result and both sensitivity versions."""
     d = res[(res.analysis == analysis) & (res.metric == "fraction") & (res.scheme != "split")]
     regions = list(dict.fromkeys(d["region"]))
     classes = list(dict.fromkeys(d["cls"]))
@@ -115,15 +115,14 @@ def effects(cfg, res, analysis, path):
                     continue
                 r = r.iloc[0]
                 y = -j + 0.18 * ((len(variants) - 1) / 2 - k)
-                ax.plot([r.ratio_lo, r.ratio_hi], [y, y], color=color, lw=1.6)
                 ax.plot(r.ratio, y, marker, color=color, ms=5.5, mec="white", mew=0.6)
         ax.set_xscale("log", base=2)
-        ax.set_xlim(1 / 6, 6)          # the wider intervals run off the panel
+        ax.set_xlim(1 / 6, 6)
         ax.set_title(region)
         ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:g}"))
         ax.grid(axis="x")
     axes[0, 0].set_yticks([-j for j in range(len(classes))], [SHORT[c].replace("\n", ", ") for c in classes])
-    fig.supxlabel(f"Odds ratio, {cfg['groups']['case']} / {cfg['groups']['control']} (95% CI, log scale)",
+    fig.supxlabel(f"Proportion ratio, {cfg['groups']['case']} / {cfg['groups']['control']} (log scale)",
                   fontsize=10)
     fig.tight_layout()
     fig.legend(handles=[Line2D([], [], color=c, marker=m, label=l) for _, l, c, m in variants],

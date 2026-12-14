@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from stats.tsc_ctx import common as C
+from stats.tsc_ctx import models
 
 TEST_COLUMNS = ["role", "region", "cls", "label", "mean_control", "sd_control", "mean_case", "sd_case",
                 "ratio", "ratio_lo", "ratio_hi", "hedges_g", "df", "p", "p_adj", "m_family", "significant",
@@ -17,7 +18,7 @@ README = """\
 TSC {case} vs {control}, cortical plate (olfactory bulb removed)
 
 Effects are {case} relative to {control}.
-  fraction rows   ratio = odds ratio. Tested on the logit of  (cells of this type / all MADM cells in the region).
+  fraction rows   ratio = mean {case} proportion / mean {control} proportion. Tested on the logit of  (cells of this type / all MADM cells in the region).
   count rows      ratio = fold change of the number of cells in the region (one hemisphere). Tested on log2.
   density rows    ratio = fold change of cells per mm3. Tested on log2.
 
@@ -135,13 +136,13 @@ def _num(r):
 
 def _md_table(cfg, d, fmt, ratio_name):
     ctl, case = cfg["groups"]["control"], cfg["groups"]["case"]
-    lines = [f"| region | class | {ctl} | {case} | {ratio_name} (95% CI) | p | p_adj | robust direction |",
+    lines = [f"| region | class | {ctl} | {case} | {ratio_name}{'' if ratio_name == 'proportion ratio' else ' (95% CI)'} | p | p_adj | robust direction |",
              "|---|---|---|---|---|---|---|---|"]
     for r in d.itertuples():
         a, b = fmt(r)
         mark = "**" if r.significant else ""
         rob = {True: "yes", False: "no"}.get(r.robust_direction, "-")
-        lines.append(f"| {r.region} | {_label(r.cls)} | {a} | {b} | {r.ratio:.2f} ({r.ratio_lo:.2f}-{r.ratio_hi:.2f})"
+        lines.append(f"| {r.region} | {_label(r.cls)} | {a} | {b} | {models.ratio_text(r)}"
                      f" | {r.p:.3g} | {mark}{r.p_adj:.3g}{mark} | {rob} |")
     return "\n".join(lines)
 
@@ -173,7 +174,7 @@ def write_markdown(cfg, res, qc, odd):
                 _md_table(cfg, main[(main.metric == "count") & (main.analysis == a) & (main.scheme == scheme)],
                           _num, "fold change"),
                 "", f"### {name}", "",
-                _md_table(cfg, frac[(frac.analysis == a) & (frac.scheme == scheme)], _pct, "odds ratio"),
+                _md_table(cfg, frac[(frac.analysis == a) & (frac.scheme == scheme)], _pct, "proportion ratio"),
                 "", "### Density (per mm3)", "",
                 _md_table(cfg, main[(main.metric == "density") & (main.analysis == a) & (main.scheme == scheme)],
                           _num, "fold change")]
@@ -181,7 +182,7 @@ def write_markdown(cfg, res, qc, odd):
             primary, _ = C.region_names(cfg)
             out += ["", "### % of MADM cells, split by MADM colour", "",
                     _md_table(cfg, frac[(frac.analysis == a) & (frac.scheme == "split")
-                                        & (frac.region == primary)], _pct, "odds ratio")]
+                                        & (frac.region == primary)], _pct, "proportion ratio")]
     tot = main[(main.scheme == "total") & (main.analysis == "3ch")]
     out += ["", "## Totals and volume (16 samples, p not corrected)", "",
             f"| region | quantity | {ctl} | {case} | ratio | p | old batch (log2) | new batch (log2) | group x batch p |",

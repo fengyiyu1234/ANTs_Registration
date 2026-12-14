@@ -15,7 +15,7 @@ import pandas as pd
 
 from stats import plot_style as ps
 from stats.tsc_ctx import common as C
-from stats.tsc_ctx import figures
+from stats.tsc_ctx import figures, models
 
 plt = figures.plt
 METRICS = [("count", "Number of cells", "cells"), ("fraction", "% of MADM cells", "% of MADM cells"),
@@ -47,7 +47,7 @@ def overview(cfg, res, analysis, types, what, regions, path):
     axes[0].set_yticks(range(len(rows)), [f"{C.TYPE_LABELS[t]}, {figures.COLOR_LABEL[c]}" for t, c in rows])
     fig.colorbar(im, ax=axes, shrink=0.6, label="log2 ratio", extend="both")
     case, ctl = cfg["groups"]["case"], cfg["groups"]["control"]
-    fig.suptitle(f"{case} / {ctl} by MADM colour, {what}. Numbers: fold change (odds ratio for %).  "
+    fig.suptitle(f"{case} / {ctl} by MADM colour, {what}. Numbers: {case} / {ctl}.  "
                  "* p < 0.05 uncorrected   ** p_adj < 0.05", x=0.01, ha="left", fontsize=11)
     ps.savefig(fig, path)
     plt.close(fig)
@@ -67,8 +67,8 @@ def write_report(cfg, res, regions, path):
     for a, types, what in ANALYSES:
         for metric, title, _ in METRICS:
             out += ["", f"## {what}: {title}", "",
-                    f"| region | class | colour | {ctl} | {case} | {'odds ratio' if metric == 'fraction' else 'fold change'} "
-                    "(95% CI) | p | p_adj | fewest cells |", "|---|---|---|---|---|---|---|---|---|"]
+                    f"| region | class | colour | {ctl} | {case} | {'proportion ratio' if metric == 'fraction' else 'fold change (95% CI)'} "
+                    "| p | p_adj | fewest cells |", "|---|---|---|---|---|---|---|---|---|"]
             d = res[(res.analysis == a) & (res.metric == metric)].set_index(["region", "cls"])
             s = 100 if metric == "fraction" else 1
             for region in regions:
@@ -77,8 +77,8 @@ def write_report(cfg, res, regions, path):
                         r = d.loc[(region, f"{t}|{c}")]
                         b = "**" if r.p_adj < cfg["alpha"] else ""
                         out.append(f"| {region} | {C.TYPE_LABELS[t]} | {figures.COLOR_LABEL[c]} | {r.mean_control * s:.4g} +/- "
-                                   f"{r.sd_control * s:.3g} | {r.mean_case * s:.4g} +/- {r.sd_case * s:.3g} | {r.ratio:.2f} "
-                                   f"({r.ratio_lo:.2f}-{r.ratio_hi:.2f}) | {r.p:.3g} | {b}{r.p_adj:.3g}{b} | {r.min_cells:.0f} |")
+                                   f"{r.sd_control * s:.3g} | {r.mean_case * s:.4g} +/- {r.sd_case * s:.3g} | {models.ratio_text(r)} "
+                                   f"| {r.p:.3g} | {b}{r.p_adj:.3g}{b} | {r.min_cells:.0f} |")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
 
@@ -92,6 +92,9 @@ def main():
     cfg = C.load_config(os.path.join(run, "config_used.yaml"))
     res = pd.read_csv(os.path.join(run, "tests.csv"))
     res = res[(res.variant == "main") & (res.scheme == "split")].reset_index(drop=True)
+    frac = res["metric"] == "fraction"          # runs before 2026-12-14 stored another ratio here
+    res.loc[frac, "ratio"] = res["mean_case"] / res["mean_control"]
+    res.loc[frac, ["ratio_lo", "ratio_hi"]] = np.nan
     res["effect"] = np.log2(res["ratio"])
     values = pd.read_csv(os.path.join(run, "per_sample_values.csv"))
     values = values[(values.variant == "main") & (values.scheme == "split")]
