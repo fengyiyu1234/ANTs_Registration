@@ -3586,3 +3586,73 @@ cortical plate，FF 相对 FW：
     换成到组织表面的相对深度后方向一致；主要来自 non-glia，astro 没有。加脑体积后 L2/3 : L6 的 p 0.017。深度和细胞类型是看到结果后加做的，没有校正。
   - 全部脑区一起的位置格局检验 p 0.056（不剔除时 0.016）；astro 按脑区和按层都没有过校正的。
 - 待办：用户决定是否修检测端；Sox9 前后梯度的原因；`stats/configs/tsc_ctx.yaml` 的旧路径。
+
+### 2026-12-13 窄 patch 修正后的检测：重新归区 + TSC 统计重跑 + 汇报幻灯片换图
+
+- 检测端 12-13 已去掉多余的窄 patch，16 个样本都重跑完成。用 `configs/reassign_1213_local.yaml`（gitignore）沿用 `DeMBA_P5` 的 transform 重新归区，
+  输出到 `<样本>/DeMBA_P5_narrow_patch_fix/`，旧目录不动。TSC18 的 `TSC18_guide.reposition.json` 里 `labels_path` 仍是搬家前的路径，会报错；
+  2026-12-14 已直接在原文件 `registration_mask/TSC18/TSC18_guide.reposition.json` 上改好路径，13 日重跑时临时用的副本已删除。
+- 结果：`X:/Fengyi/TSC/stats/1213_01_tsc_ctx`、`1213_02_tsc_isocortex`、`1213_03_tsc_by_color`、`1213_04_tsc_report`（图和脚本）。`stats/configs/tsc_ctx.yaml` 的路径已更新。
+- cortical plate astro 数量 1.81 → 1.91 倍（p_adj 0.006），Isocortex 2.05 → 2.19 倍（0.032），三种颜色仍都过校正；密度 1.15 倍、占比 OR 1.23，仍不显著。
+- **Isocortex 17 个区：现在 6 个过校正**（MO、PTLp、ILA、SS、PL 0.036，ACA 0.040；上次 0 个，最小 0.0595）。探索性。密度、占比仍没有。
+- 分颜色亚区仍没有过校正的（最小 0.072）。体积（FF 1.66 倍）和 Sox9/Olig2 核计数不变。
+- 局部密度图（1212_06）还没有用新检测重跑。
+- 2026-12-14：幻灯片里过时的文字、备注和数字表（第 2、9–20 页）也更新为 1213 的结果；没有加图，标题和说明只改与新结果不符的部分。
+- 2026-12-14：幻灯片第 14 页后新增两页“全部细胞核”（不看 MADM；仅 Sox9、仅 Olig2、共表达，**只报绝对数量**，用户不要占比和密度）。数据来自 `1213_01_tsc_ctx` 的 `tf` 部分，没有新检验；
+  代码 `1213_04_tsc_report/code/nuclei_slides.py`。cortical plate 仅 Sox9 1.91 倍（p_adj 0.010）；Isocortex 2.10、HPF 1.81 倍，HPF 仅 Olig2 1.98 倍过校正；共表达都不显著。幻灯片里的倍数一律不取 log。
+- 2026-12-14：幻灯片第 4、7 页右侧加 FW/FF 细胞占比堆叠图（五类占 MADM 细胞的比例，每组 5 只动物的平均；代码 `1213_04_tsc_report/code/stacked_share_slides.py`）；
+  第 17 页总结表加两行细胞核结果；整份幻灯片去掉密度。
+- 2026-12-14：幻灯片统一用词（用户决定）：Progenitor → **Double positive**，Glia, marker-neg. → **Double-negative glia**，share → proportion，colour → color。
+  只改显示名称，数据里的类名（`progenitor`、`glia_neg`）和统计结果不变。
+- 2026-12-14：在线幻灯片加目录页（第 2 页）和两个标题页（第 3 页 MADM cell analysis、第 17 页 All-nuclei analysis），共 22 页；Part C（先找 cluster 再归脑区）在目录里标 “Rerun pending”，还没有结果页。
+
+### 2026-12-14 cluster 落在哪些脑区，FF vs FW（`stats/tsc_ctx/cluster_regions.py`）
+
+- 用户的问题：FF 和 FW 的 cluster 是否聚集在不同脑区。10 个 4 通道样本用 `DeMBA_P5_narrow_patch_fix` 重跑 `density_map.py`（不再剔除 tile 边缘），
+  配置 `stats/configs/density_map_1214.yaml`（gitignore），结果 `X:/Fengyi/TSC/stats/1214_01_clusters/`，组间比较在 `cluster_regions/`。
+- 定义（看结果前定好）：主分析 = 每个脑 cortical plate 局部密度（σ 100 µm）最高的 5%；指标 = 该脑 cluster 细胞落在各脑区的百分比。核对：自身平均值的 1.75 / 2 / 2.5 倍，σ 50 / 200。有脑没有 cluster 的组合不检验。
+- 主分析**都不显著**：整体置换检验，全部细胞 p 0.071，astro p 0.071；逐脑区没有过校正的（最小 p_adj 0.206 / 0.332）。
+- 最大的倾向（全部细胞）：RHP FW 30.3%、FF 6.9%（p 0.019，p_adj 0.206）；VIS FW 15.3%、FF 28.5%（p 0.055）。各种 σ / 阈值下方向一致。
+- **RHP 的比例几乎完全跟着脑大小走**（10 个脑 Spearman −0.96）：最小的 FW7、FW8、FW11 为 41–44%，较大的 FW2、FW6 为 10–13%，和 FF 相近。现有数据分不开组别和脑大小。
+- 对照：全部细胞（不论是否在 cluster 里）的脑区分布 p 0.016；astro p 0.103。这是参考项，不是事先定的主检验。
+- 自测 `python -m stats.tsc_ctx.test_cluster_regions` 全过，未提交 git。
+
+### 2026-12-14（续）占比不再用 odds ratio（用户决定）
+
+- 占比的倍数一律 = FF 平均占比 ÷ FW 平均占比，和图上的百分比对得上；不再给 odds ratio 及其置信区间。检验没有变（仍在 logit 上），p 和 p_adj 与 1213_01 逐行一致。
+- 代码：`models.fold_change` / `ratio_text`，`run_stats`、`report`、`figures`、`drilldown`、`by_color` 跟着改；自测全过，未提交 git。
+- 幻灯片第 6、9 页 Ratio 行的数字和颜色已更新（`1213_04_tsc_report/code/ratio_slides.py`），例如 cortical plate astro 1.23 → 1.18。
+- **`1213_01`–`1213_03` 里已有的 tests.csv / xlsx / report / 图没有重新生成，占比的 ratio 列仍是旧的 odds ratio。**
+- 幻灯片另加第 21 页 Future plan，共 23 页。
+
+### 2026-12-14（续）Isocortex 里 astro 的位置，FF vs FW（`stats/tsc_ctx/astro_position.py`）
+
+- 只看 astro、只看 Isocortex 的 17 个区；5 vs 5。结果 `X:/Fengyi/TSC/stats/1214_02_astro_position/`。细胞数与 1213_02 逐一一致。探索性。
+- 区间分配（占该脑 Isocortex astro 的 %）：整体置换 p 0.127；单区只有 **AUD** 过校正，FW 4.6% → FF 1.6%，p_adj 0.010，两组不重叠。
+  去掉 AUD 后整体 p 0.25。加 Isocortex 体积作协变量后 AUD 的 p 0.003；其他 MADM 细胞在 AUD 的占比没有差别（3.3% vs 3.2%）。后两项是看到结果后加做的。
+- 区内位置（图谱坐标）：深度、内外、背腹的整体置换 p 0.024 / 0.040 / 0.024，前后 0.341；没有单区过校正。扣除体积后 p 0.80–0.97，其他 MADM 细胞也有整体差别。
+- 未查：AUD 的 Sox9 染色 / 检出是否两组一致（已知 Sox9 阳性率有前后梯度）。没有自测，未提交 git。
+
+### 2026-12-14 当日小结：MADM 细胞的位置，FF vs FW（5 vs 5）
+
+分析顺序：cluster 落在哪里 → 全部细胞的脑区分布 → 先大区再小区 → 只看 Isocortex 的 astro。后三步都是看过前面结果后加做的，算探索性。
+检验：各脑区占比开平方，整体用精确置换检验（252 种分法，最小 p 0.008），单区用 Welch + BH。
+
+| 分析 | 整体 p | 单区 | 结论 |
+|---|---|---|---|
+| cluster 落在哪些脑区（最密 5%） | 全部细胞 0.071，astro 0.071 | 没有过校正 | 不显著；RHP 占比跟着脑大小走（Spearman −0.96） |
+| 全部细胞，28 区 | 0.016（astro 0.103） | 全部细胞没有过校正；astro 仅 AUD 0.040 | FF 偏 VIS、RSP，FW 偏 HIP、RHP；与脑大小分不开 |
+| 全部细胞，3 大区 | 0.032（astro 0.095） | 没有过校正（Isocortex、HPF 都是 0.082） | Isocortex FW 67.5% / FF 72.7%，HPF 29.3% / 24.3%；与脑大小分不开 |
+| 全部细胞，大区内部 | Isocortex 0.024，HPF 0.921，OLF 0.071 | Isocortex、HPF 没有过校正；OLF 仅 DP 0.037 | 三个大区的 p 再校正后 Isocortex 约 0.07 |
+| **astro，Isocortex 17 区** | 0.127 | **AUD 0.010** | **FW 4.6% → FF 1.6%，两组不重叠；脑大小解释不了，其他 MADM 细胞没有这个变化** |
+| astro，分区内部位置 | 深度 0.024，内外 0.040，背腹 0.024，前后 0.341 | 没有过校正 | 前三项扣除 Isocortex 体积后 p 0.80–0.97，不当作结果 |
+
+- **脑大小是主要混杂**：cortical plate 体积 FF 更大（p 0.010），各区体积占比两组也不同（28 区 p 0.008，3 大区 0.016）。
+  全部细胞的 Isocortex 占比与体积 Spearman 0.98，HPF −0.90；28 区分布粗略扣除体积后 p 0.82。
+  体积和分组高度重合，扣除偏保守：不能说没有基因型作用，只能说现有 10 个脑分不开。
+- AUD 的结果和数量一致：多数区 astro 约 1.4–3 倍，AUD 0.74 倍（不显著），相邻的 TEa 1.00 倍（占比 2.3% → 1.0%，p_adj 0.083）。
+- 28 区、3 大区和各项体积核对是用临时脚本从 `1214_01_clusters/cluster_regions/values.csv` 等结果表算的，没有存成结果表，也不在仓库里；cluster 和 astro 位置有正式脚本和结果目录（见上面两节）。
+
+**待办**
+- 核对 AUD、TEa 的 Sox9 信号和检出两组是否一致（已知 Sox9 阳性率有前后梯度，原因未定）。核对前 AUD 不当作定论。
+- 在线幻灯片的 Part C 还没有加。建议改为“astro 在 Isocortex 各分区的分布”，主讲 AUD；等用户决定。目录里的 “Rerun pending” 到时一起改。
