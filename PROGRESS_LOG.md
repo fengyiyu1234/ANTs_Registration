@@ -3656,3 +3656,84 @@ cortical plate，FF 相对 FW：
 **待办**
 - 核对 AUD、TEa 的 Sox9 信号和检出两组是否一致（已知 Sox9 阳性率有前后梯度，原因未定）。核对前 AUD 不当作定论。
 - 在线幻灯片的 Part C 还没有加。建议改为“astro 在 Isocortex 各分区的分布”，主讲 AUD；等用户决定。目录里的 “Rerun pending” 到时一起改。
+
+### 2026-12-16 MO + SS + PTLp 浅层 vs 深层，FF vs FW（`stats/tsc_ctx/depth_split.py`）
+
+**用户的问题和定义**：Isocortex 里 astro 在多个区上升；重点看空间上相连的 MO、SS、PTLp，把它们的所有亚区合并，
+L1、L2/3、L4 为浅层（MO 没有 L4），L5、L6a、L6b 为深层，比较两组在浅层、深层各自的差异。
+用户要求 count、density、proportion 全部报告。这是初步结果，用户以后会逐个样本检查配准准确性。探索性分析（在 Isocortex 结果之后才定的）。
+
+**1. Atlas 与逐层归属核对**（`X:/Fengyi/TSC/stats/1216_02_depth_atlas/`）
+- 三视图 `depth_three_views.png`（浅层 / 深层 / 合并 × 冠状、矢状、水平），冠状切片序列 `depth_coronal_series.png`。
+- DeMBA P5 annotation 中，MO/SS/PTLp 内没有停在非层级 id 上的体素（"Primary motor area" 等父级 id 的体素数为 0），两个裁剪方向的 atlas 都是这样。
+  所以每个细胞只属于一层：10 个样本 × 3 区 × 全部 MADM 细胞 / astro，各层之和都等于区内总数，没有层号的细胞为 0（`layer_counts.csv`）。
+- 唯一的"丢失"是落在软膜外 background 上、紧贴三区 L1 的细胞：多数样本 26–130 个，FW8 485 个，其中 astro 186 个，约占它三区 astro 的 2%（`off_surface.csv`）。
+- Atlas 体积中深层的占比：MO 70%，SS 60%，PTLp 50%。
+
+**2. 配准初查**（同一目录，`overlay_FW7_FW8_FW2_FF8.png`、`radial_check.csv`、`cell_depth_profile.csv`）
+在样本空间里以图像自身的组织边缘为软膜，测量各条边界和细胞的深度：
+- atlas 外缘在所有样本中都位于真实组织边缘内侧 28–45 µm，没有哪个样本的表面配错。
+- **FW7**：脑小，atlas 皮层底只到 469 µm（其他样本 558–843 µm），浅/深分界在 170 µm（其他样本 196–279 µm）。
+  atlas 皮层底下方 60 µm 内被标成白质的细胞有 6.2%（其他样本 2.2–4.5%）。按到真实软膜的距离算，200 µm 内的细胞 23.6%，属正常。
+  判断：atlas 皮层偏薄，分界线偏浅，浅层占比（15%）可能被低估。
+- **FW8**：分界深度和皮层底都正常；软膜下 40–120 µm 的细胞占 13.7%（其他样本 3.6–8.6%），L1 占 6.7%。
+  这是细胞本身的问题（真实的 L1 细胞，或表面假阳性），不是配准问题，还没有看原图。
+- 浅层细胞占比跟着分界深度走（170 µm → 15%，279 µm → 36%），分界深度又跟着皮层大小走。按到真实软膜的绝对距离算，
+  200 µm 内的细胞两组相同（FW 23.8%，FF 23.5%）。
+
+**3. 正式分析**（`X:/Fengyi/TSC/stats/1216_03_depth_sup_deep/`：report.md、tests.csv/xlsx、per_sample_values.csv、figures/）
+- 4 通道样本 5 vs 5，MADM 颜色合并，Welch t 检验（count / density / 体积用 log2，proportion 用 logit），另附置换 p、留一法最大 p，
+  以及 p_vol（以该区 log2 体积作协变量，仅供参考）。
+  BH 校正按类别 × 指标分组，在浅层、深层之间进行：三区合并为 m = 2（主要），三区各自为 m = 6；深度指标在 4 个区之间校正。
+- density = 细胞数 ÷ 该单元在 brain mask 内的体积（labels_in_sample，样本自身的网格）。
+  倍数：count、density、体积为几何均数之比；proportion 为两组平均百分比直接相除，不用 odds ratio，也不取 log。
+- 每个样本 MO/SS/PTLp 各类细胞数与 1213_02 逐一一致。
+
+astro，三区合并（FW → FF）：
+
+| | 浅层 | 深层 |
+|---|---|---|
+| 数量 | 2855 → 7580，2.93 倍，p 0.019，**p_adj 0.019** | 3200 → 8752，2.78 倍，p 0.0016，**p_adj 0.003** |
+| 密度（/mm³） | 1489 → 2475，1.79 倍，p 0.090，p_adj 0.093 | 1153 → 1778，1.63 倍，p 0.093，p_adj 0.093 |
+| 占 MADM 的比例 | 29.4% → 35.4%，1.20，p 0.51 | 12.9% → 21.6%，1.68，p 0.087，p_adj 0.17 |
+
+- 三个区分开看：astro 的数量在 6 个单元中全部过校正（2.28–4.47 倍）；密度只有 PTLp 浅层 p 0.042（p_adj 0.18）；
+  proportion 没有过校正的（MO 深层 14.5% → 28.1%，p 0.071）。
+- astro 自身的深浅分布两组相同：深层占比 55.4% 对 54.2%（p 0.82）；密度深/浅比 0.80 对 0.73（p 0.66）。
+- astro 占 MADM 比例的深/浅比值：0.41 → 0.62，1.51 倍，p 0.012，**p_adj 0.048**（p_vol 0.066）。
+  原因不在 astro 本身，而在分母：全部 MADM 细胞在 FF 中相对偏浅。
+- 全部 MADM 细胞，三区合并：数量浅层 2.42 倍（p 0.031），深层 1.52 倍（p 0.073）；密度浅层 5100 → 7177（1.48，p 0.079），
+  深层 9403 → 8393（0.89，p 0.14）；深层占比 74.6% → 65.6%（p 0.056），PTLp 76.2% → 59.3%（p_adj 0.008）；
+  密度深/浅比 0.60 倍（p_adj 0.036）。这些项加上体积协变量后 p 为 0.34–0.45。
+- 体积：FF 在每个单元都大 1.58–1.90 倍（全部过校正）；但体积中深层的占比两组相同（61.0% 对 62.0%，p 0.51），说明 atlas 各层随大小等比缩放。
+- 其他类别（三区合并）：Double-negative glia 浅层占比 5.2% → 3.0%（p_adj 0.026），占比深/浅比 2.06 倍（p_adj 0.028）；
+  non-glia 深层占比 79.3% → 69.8%（p_adj 0.038）；Double positive 深层密度 0.70 倍（p 0.028，p_adj 0.055）。
+
+**结论（初步）**
+- FF 中 astro 的数量在浅层和深层都增加，幅度相近（2.9 倍、2.8 倍）；密度都约 1.6–1.8 倍，但不显著。astro 没有偏向某一层。
+- 占比的"深层更明显"来自全部 MADM 细胞在 FF 中相对偏浅，而这一点又和皮层大小 / 分界深度纠缠在一起，在配准核实之前不能当作结论。
+
+**待办**
+- 用户逐个样本检查配准，重点是 FW7 的皮层厚度、FW8 软膜下的细胞（看原图）。
+- 体积的组间差异（FF 大 1.6–1.9 倍）原因未定：TSC 巨脑，还是样本处理差异。
+
+代码 `stats/tsc_ctx/depth_split.py`（结果目录里也存了一份）；1216_02 的核对脚本只在结果目录里，不在仓库中。没有自测，未提交 git。
+- 2026-12-16（续）：在线幻灯片 "3. Visualization of isocortical analysis"（areas-map）后面加了 4 页，第 28–31 页：
+  `depth-atlas`（三视图和深浅层定义）、`depth-astro`（astro 三区合并，数量 / 密度 / 占 MADM 比例 × 浅 / 深）、
+  `depth-areas`（分区结果表）、`depth-dist`（深浅分布和注意事项）。
+  后面各页的页码顺延 4（caveat 改为 32 … future 改为 37），summary 备注里指向的页码 28 改为 32。
+  生成脚本 `stats/tsc_ctx/slides/depth_slides.py`；atlas 图里浅层用浅青、深层用深青，避开表示组别的蓝色和橙色。
+  用户随后在页面上把这几页的标题前缀改为 "4."，脚本已同步。
+- 2026-12-16（续）：用户在页面上删掉了分区表页 `depth-areas`；第 28 页 `depth-atlas` 加了 MO、SS、PTLp 的功能简介卡片。
+  在第 30 页 `depth-dist` 后面新增第 31 页 `depth-classes`：三区合并，全部类别，浅 / 深 × 数量 / 密度 / 占 MADM 比例；
+  depth-dist 的页码从 31 改回 30，后面各页的页码不用再改。
+  过校正的只有：astro 数量（浅层 2.93 倍，p_adj 0.019；深层 2.78 倍，p_adj 0.003），
+  以及 Double-negative glia 浅层占比 5.2% → 3.0%（p_adj 0.025）。
+  接近显著：Double positive 深层密度 0.70 倍（p 0.028，p_adj 0.055）；全部 MADM 浅层数量 2.43 倍（p_adj 0.063）；non-glia 浅层数量 2.35 倍（p 0.054）。
+- 2026-12-16（续）：用户不要满是数字的表格。删掉 `depth-classes` 表格页，换成：第 31 页热图 `depth-heat`（6 个类别 × 浅 / 深 × 数量 / 密度 / 占比，
+  颜色为 FF / FW，色标和描边规则同 atlas 地图，格子里不写数字），第 32–34 页柱状图 `depth-bars-count / density / fraction`。
+  脚本 `stats/tsc_ctx/slides/depth_classes.py`。后面各页的页码顺延（caveat 35 … future 40），summary 备注里的页码改为 35。
+- 2026-12-16（续）：第 31 页 `depth-heat` 按用户要求改为画在 atlas 上的热图（仿第 27 页）：DeMBA P5 水平切片 DV 105，
+  一张切片就包含 MO、SS、PTLp 和两个半球；浅层（外圈）、深层（内圈）各按三区合并的 FF / FW 上色；
+  3 行（数量 / 密度 / 占 MADM 比例）× 6 列（类别）。描边：实线表示 p_adj < 0.05，虚线表示只在校正前 p < 0.05。
+  脚本 `stats/tsc_ctx/slides/depth_map_slide.py`（复用 depth_classes.py 的色标和图例）。
